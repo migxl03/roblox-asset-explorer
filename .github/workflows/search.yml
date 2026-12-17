@@ -1,0 +1,59 @@
+name: Search Roblox Creator Store
+
+on:
+  workflow_dispatch:
+    inputs:
+      query:
+        description: "Search phrase (example: messy hair)"
+        required: true
+        type: string
+      category:
+        description: "Creator Store category"
+        required: true
+        default: "Model"
+        type: choice
+        options:
+          - Model
+          - MeshPart
+          - Audio
+          - Decal
+          - Plugin
+          - Video
+          - FontFamily
+          - Place
+      limit:
+        description: "Maximum results per page (1-100)"
+        required: true
+        default: "30"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  search:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Search Creator Store
+        env:
+          ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
+        run: >-
+          python search.py
+          --query "${{ inputs.query }}"
+          --category "${{ inputs.category }}"
+          --limit "${{ inputs.limit }}"
+      - name: Upload results
+        uses: actions/upload-artifact@v4
+        with:
+          name: creator-store-results
+          path: results/creator-store-results.json
+          if-no-files-found: error
+          retention-days: 7
