@@ -45,33 +45,53 @@ def fetch_asset(asset_id: str, key: str, version: str = "") -> tuple[bytes, str,
 def resolve_share_url(share_url: str) -> str:
     parsed = urlparse(share_url)
     if parsed.scheme != "https" or parsed.hostname not in ("www.roblox.com", "roblox.com") or parsed.path not in ("/share", "/share-links"):
-        raise RuntimeError("Share URL must be a Roblox Marketplace link such as https://www.roblox.com/share?code=...&type=AvatarItemDetails.")
+        raise RuntimeError("Share URL must be a Roblox Marketplace link.")
+    from urllib.parse import parse_qs, urlencode
+
+    query = parse_qs(parsed.query)
+    code = (query.get("code") or [""])[0]
+    link_type = (query.get("type") or ["AvatarItemDetails"])[0]
+    if not code:
+        raise RuntimeError("The Roblox share URL has no code parameter.")
+
+    # Roblox's app deep-link parser maps Marketplace links to /share-links.
+    # Resolve that web route first; the original /share URL often only serves
+    # an app hand-off page to automated clients.
+    resolve_url = "https://www.roblox.com/share-links?" + urlencode({"type": link_type, "code": code})
     response = requests.get(
-        share_url,
-        headers={"User-Agent": "Mozilla/5.0 (compatible; RobloxAssetExplorer/1.0)", "Accept": "text/html"},
+        resolve_url,
+        headers={
+            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36",
+            "Accept": "text/html,application/xhtml+xml,application/json",
+            "Referer": "https://www.roblox.com/",
+        },
         allow_redirects=True,
         timeout=45,
     )
     if not response.ok:
-        raise RuntimeError(f"Roblox share-link resolution failed: HTTP {response.status_code}")
+        raise RuntimeError(f"Roblox share-link resolver returned HTTP {response.status_code}.")
+    body = response.text
     candidates = [response.url]
-    candidates.extend(re.findall(r'https?://www\.roblox\.com/(?:catalog|bundles)/[0-9]+[^"\s<>]*', response.text, flags=re.I))
+    candidates.extend(re.findall(r'https?://www\.roblox\.com/(?:catalog|bundles)/[0-9]+[^"\\s<>]*', body, flags=re.I))
+    candidates.extend(re.findall(r'/(?:catalog|bundles)/[0-9]+[^"\\s<>]*', body, flags=re.I))
     for candidate in candidates:
         match = re.search(r"/catalog/([0-9]+)(?:/|$|[?#])", candidate, flags=re.I)
         if match:
             return match.group(1)
         if re.search(r"/bundles/[0-9]+", candidate, flags=re.I):
-            raise RuntimeError("The shared link points to a bundle, not a single classic clothing asset.")
-    # Some Roblox page responses embed the item identifier in page metadata.
+            raise RuntimeError("This share link points to an avatar bundle, not one classic clothing asset.")
     for pattern in (
-        r'"assetId"\s*:\s*"?([0-9]+)',
-        r'"itemId"\s*:\s*"?([0-9]+)',
-        r'"id"\s*:\s*"?([0-9]+)\s*,\s*"itemType"\s*:\s*"Asset"',
+        r'"assetId"\\s*:\\s*"?([0-9]+)',
+        r'"itemId"\\s*:\\s*"?([0-9]+)',
+        r'"id"\\s*:\\s*"?([0-9]+)\\s*,\\s*"itemType"\\s*:\\s*"Asset"',
     ):
-        match = re.search(pattern, response.text, flags=re.I)
+        match = re.search(pattern, body, flags=re.I)
         if match:
             return match.group(1)
-    raise RuntimeError("Roblox opened the share page but did not expose the catalog asset ID. Try copying the final /catalog/<ID>/... address from Roblox.")
+    raise RuntimeError(
+        "Roblox's /share-links page did not expose the catalog ID to GitHub Actions. "
+        "The API key is not the cause; the share link requires Roblox's authenticated/app hand-off."
+    )
 
 
 def detect_extension(data: bytes, content_type: str) -> str:
