@@ -41,6 +41,39 @@ def fetch_asset(asset_id: str, key: str, version: str = "") -> tuple[bytes, str,
     return delivered.content, delivered.headers.get("Content-Type", "application/octet-stream"), urlparse(location).netloc
 
 
+
+def resolve_share_url(share_url: str) -> str:
+    parsed = urlparse(share_url)
+    if parsed.scheme != "https" or parsed.hostname not in ("www.roblox.com", "roblox.com") or parsed.path not in ("/share", "/share-links"):
+        raise RuntimeError("Share URL must be a Roblox Marketplace link such as https://www.roblox.com/share?code=...&type=AvatarItemDetails.")
+    response = requests.get(
+        share_url,
+        headers={"User-Agent": "Mozilla/5.0 (compatible; RobloxAssetExplorer/1.0)", "Accept": "text/html"},
+        allow_redirects=True,
+        timeout=45,
+    )
+    if not response.ok:
+        raise RuntimeError(f"Roblox share-link resolution failed: HTTP {response.status_code}")
+    candidates = [response.url]
+    candidates.extend(re.findall(r'https?://www\\.roblox\\.com/(?:catalog|bundles)/[0-9]+[^"\\s<>]*', response.text, flags=re.I))
+    for candidate in candidates:
+        match = re.search(r"/catalog/([0-9]+)(?:/|$|[?#])", candidate, flags=re.I)
+        if match:
+            return match.group(1)
+        if re.search(r"/bundles/[0-9]+", candidate, flags=re.I):
+            raise RuntimeError("The shared link points to a bundle, not a single classic clothing asset.")
+    # Some Roblox page responses embed the item identifier in page metadata.
+    for pattern in (
+        r'"assetId"\\s*:\\s*"?([0-9]+)',
+        r'"itemId"\\s*:\\s*"?([0-9]+)',
+        r'"id"\\s*:\\s*"?([0-9]+)\\s*,\\s*"itemType"\\s*:\\s*"Asset"',
+    ):
+        match = re.search(pattern, response.text, flags=re.I)
+        if match:
+            return match.group(1)
+    raise RuntimeError("Roblox opened the share page but did not expose the catalog asset ID. Try copying the final /catalog/<ID>/... address from Roblox.")
+
+
 def detect_extension(data: bytes, content_type: str) -> str:
     if data.startswith(b"\x89PNG\r\n\x1a\n") or "image/png" in content_type:
         return ".png"
@@ -61,11 +94,21 @@ def detect_extension(data: bytes, content_type: str) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Download a Roblox asset and its referenced mesh/texture IDs.")
-    parser.add_argument("--asset-id", required=True, help="Roblox model/accessory asset ID")
+    parser.add_argument("--asset-id", default="", help="Roblox asset ID")
+    parser.add_argument("--share-url", default="", help="Roblox Marketplace share URL; resolves the item ID automatically")
     parser.add_argument("--version", default="", help="Optional asset version number")
     parser.add_argument("--asset-kind", choices=("auto", "model", "classic-shirt", "classic-tshirt", "classic-pants"), default="auto", help="Process classic clothing as a 2D texture")
     args = parser.parse_args()
 
+    if bool(args.asset_id) == bool(args.share_url):
+        parser.error("Provide exactly one of --asset-id or --share-url.")
+    if args.share_url:
+        try:
+            args.asset_id = resolve_share_url(args.share_url)
+            print(f"Resolved Roblox share link to asset ID {args.asset_id}.")
+        except (requests.RequestException, RuntimeError) as exc:
+            print(f"Could not resolve Roblox share link: {exc}", file=sys.stderr)
+            return 1
     if not args.asset_id.isdigit() or (args.version and not args.version.isdigit()):
         parser.error("Asset ID and version must be numeric.")
     key = os.environ.get("ROBLOX_API_KEY")
