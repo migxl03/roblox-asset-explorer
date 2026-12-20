@@ -28,3 +28,15 @@ python search.py --query "messy hair" --category Model --limit 30
 The search API returns asset metadata and result references. It does not guarantee that every asset can be downloaded or that source textures are available; asset access and reuse remain subject to Roblox permissions and the creator's settings.
 
 API reference: https://create.roblox.com/docs/cloud/reference/features/creator-store
+
+
+## Classic Roblox clothing support
+
+The download workflow also supports classic 2D clothing:
+
+- `classic-shirt`: classic shirt texture for torso and arms.
+- `classic-tshirt`: classic T-shirt image overlay.
+- `classic-pants`: classic pants texture.
+- `auto`: detect whether Roblox delivered an image or another asset.
+
+Choose the format in **Actions → Download Roblox Asset → Run workflow**. For classic clothing, the artifact includes the untouched original downloads plus a clearly named `classic-clothing-<asset-id>.png/jpg` texture and a JSON report. Import the image into Blender as a material texture on a compatible avatar/body mesh with the matching UV layout; classic clothing itself does not contain a standalone 3D mesh.
