@@ -47,15 +47,20 @@ jobs:
       - name: Download original asset through Roblox Open Cloud
         env:
           ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
+        env:
+          ASSET_ID: ${{ inputs.asset_id }}
+          SHARE_URL: ${{ inputs.share_url }}
+          ASSET_KIND: ${{ inputs.asset_kind }}
+          ASSET_VERSION: ${{ inputs.version }}
         run: |
-          COMMON_ARGS=(--asset-kind "${{ inputs.asset_kind }}")
-          if [ -n "${{ inputs.version }}" ]; then
-            COMMON_ARGS+=(--version "${{ inputs.version }}")
+          COMMON_ARGS=(--asset-kind "$ASSET_KIND")
+          if [ -n "$ASSET_VERSION" ]; then
+            COMMON_ARGS+=(--version "$ASSET_VERSION")
           fi
-          if [ -n "${{ inputs.asset_id }}" ]; then
-            python download_asset.py --asset-id "${{ inputs.asset_id }}" "${COMMON_ARGS[@]}"
+          if [ -n "$ASSET_ID" ]; then
+            python download_asset.py --asset-id "$ASSET_ID" "${COMMON_ARGS[@]}"
           else
-            python download_asset.py --share-url "${{ inputs.share_url }}" "${COMMON_ARGS[@]}"
+            python download_asset.py --share-url "$SHARE_URL" "${COMMON_ARGS[@]}"
           fi
       - name: Upload original asset and report
         uses: actions/upload-artifact@v4
