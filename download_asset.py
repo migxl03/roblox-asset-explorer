@@ -156,8 +156,22 @@ def main() -> int:
         "model_header_hex": model_bytes[:24].hex(),
     })
 
-    # RBXMX may be binary XML. Scan raw bytes for asset URI references.
-    references = sorted(set(x.decode("ascii") for x in re.findall(rb"rbxassetid://([0-9]+)", model_bytes)))
+    # RBXMX may reference dependencies through rbxassetid:// or legacy Content URLs.
+    # ShirtGraphic stores its actual 2D image in a URL like /asset/?id=123.
+    reference_patterns = (
+        rb"rbxassetid://([0-9]+)",
+        rb"(?:https?://)?(?:www\.)?roblox\.com/asset/\?id=([0-9]+)",
+    )
+    references = sorted({
+        match.decode("ascii")
+        for pattern in reference_patterns
+        for match in re.findall(pattern, model_bytes, flags=re.I)
+    })
+    xml_text = model_bytes.decode("utf-8", errors="ignore")
+    detected_class = next((name for name in ("ShirtGraphic", "Shirt", "Pants") if f'class="{name}"' in xml_text), "")
+    if args.asset_kind == "auto":
+        args.asset_kind = {"ShirtGraphic": "classic-tshirt", "Shirt": "classic-shirt", "Pants": "classic-pants"}.get(detected_class, "auto")
+    report["detected_roblox_class"] = detected_class or None
     report["referenced_asset_ids"] = references
     for dep_id in references:
         if dep_id == args.asset_id:
