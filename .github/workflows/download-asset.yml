@@ -4,9 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       asset_id:
-        description: "Roblox asset ID"
-        required: true
-        default: "81888202911769"
+        description: "Roblox asset ID (leave blank when using a share URL)"
+        required: false
+        default: ""
+        type: string
+      share_url:
+        description: "Roblox Marketplace share URL (optional; resolves the asset automatically)"
+        required: false
+        default: ""
         type: string
       version:
         description: "Optional asset version number (leave blank for latest)"
@@ -42,11 +47,16 @@ jobs:
       - name: Download original asset through Roblox Open Cloud
         env:
           ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
-        run: >-
-          python download_asset.py
-          --asset-id "${{ inputs.asset_id }}"
-          --asset-kind "${{ inputs.asset_kind }}"
-          ${{ inputs.version != '' && format('--version "{0}"', inputs.version) || '' }}
+        run: |
+          COMMON_ARGS=(--asset-kind "${{ inputs.asset_kind }}")
+          if [ -n "${{ inputs.version }}" ]; then
+            COMMON_ARGS+=(--version "${{ inputs.version }}")
+          fi
+          if [ -n "${{ inputs.asset_id }}" ]; then
+            python download_asset.py --asset-id "${{ inputs.asset_id }}" "${COMMON_ARGS[@]}"
+          else
+            python download_asset.py --share-url "${{ inputs.share_url }}" "${COMMON_ARGS[@]}"
+          fi
       - name: Upload original asset and report
         uses: actions/upload-artifact@v4
         with:
