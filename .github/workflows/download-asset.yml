@@ -11,7 +11,7 @@ on:
       share_url:
         description: "Roblox Marketplace share URL (optional; resolves the asset automatically)"
         required: false
-        default: ""
+        default: "https://www.roblox.com/share?code=c561944779b0b846a71d61966da1d7cc&type=AvatarItemDetails"
         type: string
       version:
         description: "Optional asset version number (leave blank for latest)"
