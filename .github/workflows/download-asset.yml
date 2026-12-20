@@ -6,12 +6,12 @@ on:
       asset_id:
         description: "Roblox asset ID (leave blank when using a share URL)"
         required: false
-        default: ""
+        default: "7603815036"
         type: string
       share_url:
         description: "Roblox Marketplace share URL (optional; resolves the asset automatically)"
         required: false
-        default: "https://www.roblox.com/share?code=c561944779b0b846a71d61966da1d7cc&type=AvatarItemDetails"
+        default: ""
         type: string
       version:
         description: "Optional asset version number (leave blank for latest)"
