@@ -47,7 +47,6 @@ jobs:
       - name: Download original asset through Roblox Open Cloud
         env:
           ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
-        env:
           ASSET_ID: ${{ inputs.asset_id }}
           SHARE_URL: ${{ inputs.share_url }}
           ASSET_KIND: ${{ inputs.asset_kind }}
@@ -65,7 +64,7 @@ jobs:
       - name: Upload original asset and report
         uses: actions/upload-artifact@v4
         with:
-          name: roblox-asset-${{ inputs.asset_id }}
+          name: roblox-download-${{ github.run_number }}
           path: downloads/
           if-no-files-found: error
           retention-days: 7
