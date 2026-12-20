@@ -12,6 +12,17 @@ on:
         description: "Optional asset version number (leave blank for latest)"
         required: false
         type: string
+      asset_kind:
+        description: "Asset format to prepare"
+        required: true
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - model
+          - classic-shirt
+          - classic-tshirt
+          - classic-pants
 
 permissions:
   contents: read
@@ -34,6 +45,7 @@ jobs:
         run: >-
           python download_asset.py
           --asset-id "${{ inputs.asset_id }}"
+          --asset-kind "${{ inputs.asset_kind }}"
           ${{ inputs.version != '' && format('--version "{0}"', inputs.version) || '' }}
       - name: Upload original asset and report
         uses: actions/upload-artifact@v4
