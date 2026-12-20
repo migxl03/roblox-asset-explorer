@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import sys
 from pathlib import Path
 from urllib.parse import urlparse
@@ -62,6 +63,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Download a Roblox asset and its referenced mesh/texture IDs.")
     parser.add_argument("--asset-id", required=True, help="Roblox model/accessory asset ID")
     parser.add_argument("--version", default="", help="Optional asset version number")
+    parser.add_argument("--asset-kind", choices=("auto", "model", "classic-shirt", "classic-tshirt", "classic-pants"), default="auto", help="Process classic clothing as a 2D texture")
     args = parser.parse_args()
 
     if not args.asset_id.isdigit() or (args.version and not args.version.isdigit()):
@@ -73,7 +75,8 @@ def main() -> int:
 
     out_dir = Path("downloads")
     out_dir.mkdir(exist_ok=True)
-    report: dict = {"asset_id": args.asset_id, "version": args.version or None, "dependencies": []}
+    report: dict = {"asset_id": args.asset_id, "version": args.version or None, "asset_kind_requested": args.asset_kind, "dependencies": []}
+    downloaded_files: list[Path] = []
 
     try:
         model_bytes, model_type, model_host = fetch_asset(args.asset_id, key, args.version)
@@ -87,6 +90,7 @@ def main() -> int:
     model_ext = detect_extension(model_bytes, model_type)
     model_path = out_dir / f"asset-{args.asset_id}{model_ext}"
     model_path.write_bytes(model_bytes)
+    downloaded_files.append(model_path)
     report.update({
         "model_file": str(model_path),
         "model_bytes": len(model_bytes),
@@ -109,6 +113,7 @@ def main() -> int:
             dep_ext = detect_extension(dep_bytes, dep_type)
             dep_path = out_dir / f"asset-{dep_id}{dep_ext}"
             dep_path.write_bytes(dep_bytes)
+            downloaded_files.append(dep_path)
             item.update({
                 "file": str(dep_path),
                 "bytes": len(dep_bytes),
@@ -122,11 +127,38 @@ def main() -> int:
             print(f"Could not download referenced asset {dep_id}: {exc}", file=sys.stderr)
         report["dependencies"].append(item)
 
-    report["note"] = "All downloaded payloads are saved unchanged. No mesh conversion or texture alteration was performed."
+
+    # Classic clothing is a 2D image asset, not a 3D mesh. Preserve every
+    # downloaded source file and expose the referenced image under a clear name.
+    image_files = [p for p in downloaded_files if p.suffix.lower() in (".png", ".jpg")]
+    if args.asset_kind in ("classic-shirt", "classic-tshirt", "classic-pants"):
+        if not image_files:
+            print("Classic clothing was requested, but Roblox delivered no PNG/JPG image in the asset or its references.", file=sys.stderr)
+            report["error"] = "No clothing image found in downloaded asset payloads."
+        else:
+            source_image = image_files[0]
+            target_image = out_dir / f"classic-clothing-{args.asset_id}{source_image.suffix.lower()}"
+            if source_image.resolve() != target_image.resolve():
+                shutil.copyfile(source_image, target_image)
+            report.update({
+                "asset_kind": args.asset_kind,
+                "clothing_image": str(target_image),
+                "clothing_image_source": str(source_image),
+                "blender_compatible_texture": True,
+                "note": "Classic clothing is a 2D Roblox texture. The original image is preserved; use it on a compatible avatar/body UV mesh. No fake 3D geometry was generated."
+            })
+            print(f"Classic clothing texture ready: {target_image}")
+    elif image_files and args.asset_kind == "auto":
+        report["asset_kind"] = "image"
+        report["image_files"] = [str(p) for p in image_files]
+        report["note"] = "Roblox delivered an image asset. Original image bytes are preserved; this is not a 3D mesh."
+    else:
+        report["asset_kind"] = "3d-or-unknown"
+        report["note"] = "All downloaded payloads are saved unchanged. No mesh conversion or texture alteration was performed."
     report_path = out_dir / f"asset-{args.asset_id}-report.json"
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(report, ensure_ascii=False, indent=2))
-    return 0
+    return 1 if report.get("error") else 0
 
 
 if __name__ == "__main__":
