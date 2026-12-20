@@ -39,4 +39,4 @@ The download workflow also supports classic 2D clothing:
 - `classic-pants`: classic pants texture.
 - `auto`: detect whether Roblox delivered an image or another asset.
 
-Choose the format in **Actions → Download Roblox Asset → Run workflow**. For classic clothing, the artifact includes the untouched original downloads plus a clearly named `classic-clothing-<asset-id>.png/jpg` texture and a JSON report. Import the image into Blender as a material texture on a compatible avatar/body mesh with the matching UV layout; classic clothing itself does not contain a standalone 3D mesh.
+Choose the format in **Actions → Download Roblox Asset → Run workflow**. The workflow accepts either an asset ID or a Roblox Marketplace share URL; the shirt link supplied for this task is prefilled. Choose `classic-shirt` and leave the asset ID blank. For classic clothing, the artifact includes the untouched original downloads plus a clearly named `classic-clothing-<asset-id>.png/jpg` texture and a JSON report. Import the image into Blender as a material texture on a compatible avatar/body mesh with the matching UV layout; classic clothing itself does not contain a standalone 3D mesh.
