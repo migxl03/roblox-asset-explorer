@@ -55,7 +55,7 @@ def resolve_share_url(share_url: str) -> str:
     if not response.ok:
         raise RuntimeError(f"Roblox share-link resolution failed: HTTP {response.status_code}")
     candidates = [response.url]
-    candidates.extend(re.findall(r'https?://www\\.roblox\\.com/(?:catalog|bundles)/[0-9]+[^"\\s<>]*', response.text, flags=re.I))
+    candidates.extend(re.findall(r'https?://www\.roblox\.com/(?:catalog|bundles)/[0-9]+[^"\s<>]*', response.text, flags=re.I))
     for candidate in candidates:
         match = re.search(r"/catalog/([0-9]+)(?:/|$|[?#])", candidate, flags=re.I)
         if match:
@@ -64,9 +64,9 @@ def resolve_share_url(share_url: str) -> str:
             raise RuntimeError("The shared link points to a bundle, not a single classic clothing asset.")
     # Some Roblox page responses embed the item identifier in page metadata.
     for pattern in (
-        r'"assetId"\\s*:\\s*"?([0-9]+)',
-        r'"itemId"\\s*:\\s*"?([0-9]+)',
-        r'"id"\\s*:\\s*"?([0-9]+)\\s*,\\s*"itemType"\\s*:\\s*"Asset"',
+        r'"assetId"\s*:\s*"?([0-9]+)',
+        r'"itemId"\s*:\s*"?([0-9]+)',
+        r'"id"\s*:\s*"?([0-9]+)\s*,\s*"itemType"\s*:\s*"Asset"',
     ):
         match = re.search(pattern, response.text, flags=re.I)
         if match:
