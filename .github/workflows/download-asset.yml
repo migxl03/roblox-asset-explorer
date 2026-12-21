@@ -6,7 +6,7 @@ on:
       asset_id:
         description: "Roblox asset ID (leave blank when using a share URL)"
         required: false
-        default: "93445884632966"
+        default: "13017398342"
         type: string
       share_url:
         description: "Roblox Marketplace share URL (optional; resolves the asset automatically)"
