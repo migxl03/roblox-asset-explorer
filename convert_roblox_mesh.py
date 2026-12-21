@@ -14,7 +14,7 @@ def parse_mesh(path):
     if nl<0: raise ValueError("Missing Roblox mesh header")
     header=data[:nl].decode("utf-8-sig", errors="replace").strip()
     import re
-    match=re.match(r"^(version\\s+4\\.0[01])", header, flags=re.IGNORECASE)
+    match=re.match(r"^(version\s+4\.0[01])", header, flags=re.IGNORECASE)
     if not match:
         raise ValueError(f"Unsupported Roblox mesh header: {header!r}")
     version=match.group(1).lower()
