@@ -8,9 +8,16 @@ from PIL import Image
 
 def parse_mesh(path):
     data=path.read_bytes()
-    nl=data.find(b"\\n")
+    # Roblox mesh headers may contain a UTF-8 BOM or non-ASCII metadata after the version.
+    # Find the actual LF byte and parse only the leading version token.
+    nl=data.find(bytes([10]))
     if nl<0: raise ValueError("Missing Roblox mesh header")
-    version=data[:nl].decode("ascii").strip()
+    header=data[:nl].decode("utf-8-sig", errors="replace").strip()
+    import re
+    match=re.match(r"^(version\\s+4\\.0[01])", header, flags=re.IGNORECASE)
+    if not match:
+        raise ValueError(f"Unsupported Roblox mesh header: {header!r}")
+    version=match.group(1).lower()
     if version not in ("version 4.00","version 4.01"):
         raise ValueError(f"Unsupported {version}; converter currently supports static v4.00/v4.01 meshes")
     off=nl+1
