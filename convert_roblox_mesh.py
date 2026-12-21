@@ -50,7 +50,7 @@ def main():
         else: img.save(texture)
     if mtl.exists():
         import re
-        mtl.write_text(re.sub(r"(?m)^(map_Kd\\s+).+$",lambda m:m.group(1)+texture.name,mtl.read_text()),encoding="utf-8")
+        mtl.write_text(re.sub(r"(?m)^(map_Kd\s+).+$",lambda m:m.group(1)+texture.name,mtl.read_text()),encoding="utf-8")
     scene=trimesh.load(glb,force="scene"); geos=list(scene.geometry.values())
     if len(geos)!=1: raise RuntimeError("GLB validation: expected one mesh")
     gm=geos[0]; tex=getattr(getattr(gm.visual,"material",None),"baseColorTexture",None)
