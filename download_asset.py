@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 from urllib.parse import urlparse
@@ -219,13 +220,34 @@ def main() -> int:
                 "note": "Classic clothing is a 2D Roblox texture. The original image is preserved; use it on a compatible avatar/body UV mesh. No fake 3D geometry was generated."
             })
             print(f"Classic clothing texture ready: {target_image}")
+    elif args.asset_kind == "auto" and any(p.suffix.lower() == ".asset" and p.read_bytes().startswith(b"version ") for p in downloaded_files) and image_files:
+        mesh_path = next(p for p in downloaded_files if p.suffix.lower() == ".asset" and p.read_bytes().startswith(b"version "))
+        texture_path = image_files[0]
+        try:
+            subprocess.run([
+                sys.executable, "convert_roblox_mesh.py",
+                "--mesh", str(mesh_path), "--texture", str(texture_path),
+                "--out-dir", str(out_dir), "--name", f"roblox-accessory-{args.asset_id}"
+            ], check=True, timeout=180)
+            report["asset_kind"] = "3d-accessory"
+            report["blender_outputs"] = [
+                str(out_dir / f"roblox-accessory-{args.asset_id}.glb"),
+                str(out_dir / f"roblox-accessory-{args.asset_id}.obj"),
+                str(out_dir / "material.mtl"),
+                str(out_dir / f"roblox-accessory-{args.asset_id}-texture.png"),
+            ]
+            report["note"] = "Roblox FileMesh converted to GLB and OBJ/MTL/PNG. GLB was reopened and checked for geometry and embedded texture; this is not a Blender application launch test."
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as exc:
+            report["asset_kind"] = "3d-conversion-failed"
+            report["error"] = f"Mesh conversion failed: {exc}"
+            report["note"] = "Original Roblox mesh and texture are preserved; no Blender-ready export was produced."
     elif image_files and args.asset_kind == "auto":
         report["asset_kind"] = "image"
         report["image_files"] = [str(p) for p in image_files]
         report["note"] = "Roblox delivered an image asset. Original image bytes are preserved; this is not a 3D mesh."
     else:
         report["asset_kind"] = "3d-or-unknown"
-        report["note"] = "All downloaded payloads are saved unchanged. No mesh conversion or texture alteration was performed."
+        report["note"] = "Original payloads preserved. No supported static v4 mesh plus texture pair was found."
     report_path = out_dir / f"asset-{args.asset_id}-report.json"
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(report, ensure_ascii=False, indent=2))
