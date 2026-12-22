@@ -90,22 +90,32 @@ def resolve_share_url(share_url: str) -> str:
 
 
 def detect_extension(data: bytes, content_type: str) -> str:
-    if data.startswith(b"\x89PNG\r\n\x1a\n") or "image/png" in content_type:
-        return ".png"
-    if data.startswith(b"\xff\xd8\xff") or "image/jpeg" in content_type:
-        return ".jpg"
-    if data.startswith((b"GIF87a", b"GIF89a")):
-        return ".gif"
-    if data.startswith(b"PK\x03\x04"):
-        return ".zip"
-    if data.startswith(b"\x1f\x8b"):
-        return ".gz"
-    if data.startswith(b"<roblox!") or data.lstrip().startswith((b"<?xml", b"<roblox")):
-        return ".rbxmx"
-    if data.startswith(b"\x00\x00\x00\x00"):
-        return ".mesh"
+    """Identify common Roblox payloads and Blender interchange formats by signature."""
+    head=data[:4096].lstrip()
+    if data.startswith(b"\x89PNG\r\n\x1a\n") or "image/png" in content_type: return ".png"
+    if data.startswith(b"\xff\xd8\xff") or "image/jpeg" in content_type: return ".jpg"
+    if data.startswith((b"GIF87a",b"GIF89a")): return ".gif"
+    if data.startswith(b"PK\x03\x04"): return ".zip"
+    if data.startswith(b"\x1f\x8b"): return ".gz"
+    if data.startswith(b"<roblox!"): return ".rbxm"
+    if head.startswith((b"<?xml",b"<roblox")): return ".rbxmx"
+    if data.startswith(b"glTF"): return ".glb"
+    if data.startswith(b"Kaydara FBX Binary"): return ".fbx"
+    if data.startswith(b"BLENDER"): return ".blend"
+    if head.startswith(b"ply\n") or head.startswith(b"ply\r\n"): return ".ply"
+    if head.startswith(b"#usda"): return ".usda"
+    if head.startswith(b"#USD"): return ".usd"
+    if head.startswith(b"solid ") and b"facet" in head: return ".stl"
+    if len(data)>=84:
+        try:
+            if 84+int.from_bytes(data[80:84],"little")*50==len(data): return ".stl"
+        except Exception: pass
+    if b"COLLADA" in head[:2048] and head.startswith(b"<?xml"): return ".dae"
+    if head.startswith(b"{") and b'"asset"' in head[:2048]: return ".gltf"
+    lines=head.splitlines()
+    if any(x.startswith(b"v ") for x in lines) and any(x.startswith(b"f ") for x in lines): return ".obj"
+    if data.startswith(b"\x00\x00\x00\x00"): return ".mesh"
     return ".asset"
-
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Download a Roblox asset and its referenced mesh/texture IDs.")
