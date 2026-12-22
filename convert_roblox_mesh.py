@@ -162,7 +162,7 @@ def _parse_v2_v3(data, version):
     expected_end = lo + num_lods * lod_size
     if expected_end > len(data):
         raise ValueError(f"Truncated {version} payload")
-    raw = np.frombuffer(data, dtype="<f4", count=8 * nv, offset=vo).reshape((-1, 8)).copy()
+    raw = np.ndarray((nv, 8), dtype="<f4", buffer=data, offset=vo, strides=(vertex_size, 4)).copy()
     pos, normals, uv = raw[:, :3], raw[:, 3:6], raw[:, 6:8]
     faces = np.frombuffer(data, dtype="<u4", count=nf * 3, offset=fo).reshape((-1, 3)).astype(np.int64)
     lods = list(np.frombuffer(data, dtype="<u4", count=num_lods, offset=lo)) if num_lods else [0, nf]
