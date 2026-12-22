@@ -49,3 +49,13 @@ The **Download Roblox Asset** workflow accepts an individual asset ID, a bundle 
 The downloader preserves original payloads and identifies common Blender formats (`.blend`, `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl`, `.ply`, `.dae`, `.abc`, `.usd`, `.usda`, `.usdc`). Recognized native files are copied unchanged into `downloads/blender-ready/`. Static Roblox FileMesh v4.00/v4.01 meshes with a discovered image dependency are converted to textured `.glb` and `.obj + .mtl + .png`.
 
 Important limits: this is not a universal Roblox rig/animation converter. Skinned meshes, automatic full avatar rig assembly, unsupported bundle entry types, and missing/permission-restricted dependencies are reported rather than fabricated. A GLB reader validation is not the same as opening the file in the Blender application.
+
+
+### Roblox mesh compatibility
+
+- FileMesh v4.00/v4.01: static geometry and texture export to GLB and OBJ/MTL/PNG.
+- FileMesh v7.00: chunked COREMESH v2 decoded with DracoPy; geometry, UVs and normals are exported with the associated texture.
+- v7 SKINNING and FACS chunks are detected and reported, but their bone weights, skeleton and facial animation data are not yet transferred into the exported GLB. These outputs are static meshes, not animated/rigged avatars.
+- The converter reopens each GLB with trimesh and checks geometry counts and embedded texture dimensions. This is file-level validation, not a claim that Blender itself was launched.
+
+The v7 decoder uses the DracoPy package (MIT-compatible dependency); install it through `requirements.txt`.
