@@ -196,6 +196,10 @@ def parse_mesh(path):
     if not match:
         raise ValueError(f"Unsupported Roblox mesh header: {header!r}")
     version = match.group(1).lower()
+    if version in ("version 1.00", "version 1.01"):
+        return _parse_v1(data, version)
+    if version in ("version 2.00", "version 3.00", "version 3.01"):
+        return _parse_v2_v3(data, version)
     if version == "version 7.00":
         return _parse_v7(data)
     if version not in ("version 4.00", "version 4.01"):
