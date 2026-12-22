@@ -6,10 +6,15 @@ on:
       asset_id:
         description: "Roblox asset ID (leave blank when using a share URL)"
         required: false
-        default: "13017398342"
+        default: ""
+        type: string
+      bundle_id:
+        description: "Roblox bundle ID (optional; use this for avatar bundles)"
+        required: false
+        default: ""
         type: string
       share_url:
-        description: "Roblox Marketplace share URL (optional; resolves the asset automatically)"
+        description: "Roblox Marketplace asset or bundle URL (optional)"
         required: false
         default: ""
         type: string
@@ -51,15 +56,23 @@ jobs:
           SHARE_URL: ${{ inputs.share_url }}
           ASSET_KIND: ${{ inputs.asset_kind }}
           ASSET_VERSION: ${{ inputs.version }}
+          BUNDLE_ID: ${{ inputs.bundle_id }}
         run: |
           COMMON_ARGS=(--asset-kind "$ASSET_KIND")
           if [ -n "$ASSET_VERSION" ]; then
             COMMON_ARGS+=(--version "$ASSET_VERSION")
           fi
-          if [ -n "$ASSET_ID" ]; then
+          if [ -n "$BUNDLE_ID" ]; then
+            python download_bundle.py --bundle-id "$BUNDLE_ID" ${ASSET_VERSION:+--version "$ASSET_VERSION"}
+          elif [[ "$SHARE_URL" =~ /bundles/([0-9]+) ]]; then
+            python download_bundle.py --bundle-id "${BASH_REMATCH[1]}" ${ASSET_VERSION:+--version "$ASSET_VERSION"}
+          elif [ -n "$ASSET_ID" ]; then
             python download_asset.py --asset-id "$ASSET_ID" "${COMMON_ARGS[@]}"
-          else
+          elif [ -n "$SHARE_URL" ]; then
             python download_asset.py --share-url "$SHARE_URL" "${COMMON_ARGS[@]}"
+          else
+            echo "Provide an asset ID, bundle ID, or Marketplace URL."
+            exit 2
           fi
       - name: Upload original asset and report
         uses: actions/upload-artifact@v4
