@@ -49,6 +49,8 @@ jobs:
           python-version: "3.12"
       - name: Install dependencies
         run: python -m pip install -r requirements.txt
+      - name: Validate downloader scripts
+        run: python -m py_compile download_asset.py download_bundle.py convert_roblox_mesh.py
       - name: Download original asset through Roblox Open Cloud
         env:
           ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
