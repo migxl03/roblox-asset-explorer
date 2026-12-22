@@ -103,7 +103,7 @@ def main() -> int:
             except Exception as e:
                 report["unsupported"].append({"file":mesh["file"],"reason":f"Conversion failed: {e}"})
 
-    report["format_support"]={"original_payloads_preserved":True,"native_blender_formats":sorted(native),"static_roblox_filemesh_v4":True,"static_roblox_filemesh_v7_draco":True,"skinned_meshes_exported_as_static_geometry":True,"rigging_and_facial_animation_preserved":False,"automatic_full_rig_assembly":False}
+    report["format_support"]={"original_payloads_preserved":True,"native_blender_formats":sorted(native),"static_roblox_filemesh_v4":True,"static_roblox_filemesh_v7_draco":True,"v7_geometry_exported_static_when_skinning_present":True,"rigging_and_facial_animation_preserved":False,"automatic_full_rig_assembly":False}
     report["note"]="Each bundle Asset is downloaded with its referenced dependencies. Static FileMesh v4 and Draco-compressed v7 geometry plus texture are exported to GLB and OBJ/MTL/PNG. For v7 meshes, geometry, UVs and normals are decoded; SKINNING/FACS chunks are detected but rigging and facial animation are not yet transferred into GLB. Other recognized Blender interchange files are preserved and copied unchanged. This does not claim a fully rigged assembled avatar or Blender-app launch validation."
     (out/f"bundle-{a.bundle_id}-report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
     print(json.dumps(report,ensure_ascii=False,indent=2))
