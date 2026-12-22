@@ -38,24 +38,27 @@ QUERIES = [
     "delivery helmet backpack",
 ]
 def get_assets(data):
+    # Roblox Creator Store v2 returns creatorStoreAssets[] wrappers;
+    # each wrapper contains the actual metadata under "asset".
     if isinstance(data, dict):
-        for key in ("creatorStoreAssets", "assets", "items", "results"):
-            val=data.get(key)
-            if isinstance(val,list):
-                return val
-        for val in data.values():
-            found=get_assets(val)
-            if found: return found
-    elif isinstance(data,list):
-        for val in data:
-            if isinstance(val,dict) and any(k in val for k in ("assetId","id","asset_id")):
-                return data
+        val = data.get("creatorStoreAssets")
+        if isinstance(val, list):
+            return val
     return []
+
 def asset_id(item):
-    for key in ("assetId","id","asset_id"):
-        val=item.get(key)
-        if isinstance(val,(str,int)) and str(val).isdigit(): return str(val)
+    if not isinstance(item, dict):
+        return ""
+    asset = item.get("asset") if isinstance(item.get("asset"), dict) else item
+    for key in ("id", "assetId", "asset_id"):
+        val = asset.get(key)
+        if isinstance(val, (str, int)) and str(val).isdigit():
+            return str(val)
     return ""
+
+def asset_name(item):
+    asset = item.get("asset") if isinstance(item.get("asset"), dict) else item
+    return asset.get("name") or item.get("name") or item.get("title") or "Untitled result"
 def main():
     key=os.environ.get("ROBLOX_API_KEY")
     if not key:
@@ -76,7 +79,7 @@ def main():
                 rows.append({"query":q,"status":"no_match","result_count":len(items)})
                 continue
             aid,item=chosen
-            title=item.get("name") or item.get("title") or item.get("displayName") or "Untitled result"
+            title=asset_name(item)
             dest=root/f"{n:02d}-{re.sub(r'[^a-z0-9]+','-',q.lower()).strip('-')}"
             dest.mkdir(parents=True,exist_ok=True)
             temp=work/str(aid); temp.mkdir(parents=True,exist_ok=True)
