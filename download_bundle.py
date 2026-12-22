@@ -58,7 +58,7 @@ def main() -> int:
         row={"id":root["id"],"name":root["name"],"dependencies":[]}
         try:
             root_info=save(root["id"],a.version)
-            root_bytes=(out/root_info["file"]).read_bytes()
+            root_bytes=Path(root_info["file"]).read_bytes()
             row["referenced_asset_ids"]=refs_in(root_bytes)
             for dep_id in row["referenced_asset_ids"]:
                 if dep_id==root["id"]: continue
@@ -71,7 +71,7 @@ def main() -> int:
     native={".glb",".gltf",".fbx",".obj",".stl",".ply",".dae",".abc",".usd",".usda",".usdc"}
     ready=out/"blender-ready"; ready.mkdir(exist_ok=True)
     for info in report["downloads"]:
-        src=out/info["file"]
+        src=Path(info["file"])
         if src.suffix.lower() in native:
             dst=ready/src.name
             if not dst.exists(): shutil.copy2(src,dst)
@@ -81,7 +81,7 @@ def main() -> int:
     for row in report["items"]:
         deps=[x for x in row.get("dependencies",[]) if "file" in x]
         candidates=[downloaded[x] for x in [row["id"]]+[x["asset_id"] for x in deps] if x in downloaded]
-        meshes=[x for x in candidates if x["extension"] in (".asset",".mesh") and (out/x["file"]).read_bytes().startswith(b"version ")]
+        meshes=[x for x in candidates if x["extension"] in (".asset",".mesh") and Path(x["file"]).read_bytes().startswith(b"version ")]
         images=[x for x in candidates if x["extension"] in (".png",".jpg",".jpeg")]
         for index,mesh in enumerate(meshes):
             if not images:
