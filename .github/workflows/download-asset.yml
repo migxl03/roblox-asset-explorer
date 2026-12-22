@@ -3,18 +3,15 @@ name: Download Roblox Asset
 on:
   workflow_dispatch:
     inputs:
+      search_all:
+        description: "Search and download one top catalog match for each of the 29 visual descriptions"
+        required: true
+        default: true
+        type: boolean
       asset_ids:
-        description: "Batch: one Roblox asset ID per line (leave blank for single asset/bundle)"
+        description: "Optional explicit batch: one Roblox asset ID per line (used when search_all is false)"
         required: false
-        default: |
-          18187931433
-          11467049586
-          16052493267
-          106693712756348
-          12269582237
-          524276830
-          5444354448
-          71766497972432
+        default: ""
         type: string
       asset_id:
         description: "Roblox asset ID (leave blank when using a share URL)"
@@ -63,8 +60,14 @@ jobs:
       - name: Install dependencies
         run: python -m pip install -r requirements.txt
       - name: Validate downloader scripts
-        run: python -m py_compile download_asset.py download_bundle.py convert_roblox_mesh.py
-      - name: Download assets through Roblox Open Cloud
+        run: python -m py_compile download_asset.py download_bundle.py convert_roblox_mesh.py search_download_batch.py
+      - name: Search and download all 29 visual descriptions
+        if: inputs.search_all
+        env:
+          ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
+        run: python search_download_batch.py
+      - name: Download explicit IDs or one asset/bundle
+        if: ${{ !inputs.search_all }}
         env:
           ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
           ASSET_IDS: ${{ inputs.asset_ids }}
@@ -76,40 +79,22 @@ jobs:
         run: |
           set -uo pipefail
           VERSION_ARGS=()
-          if [ -n "$ASSET_VERSION" ]; then
-            VERSION_ARGS+=(--version "$ASSET_VERSION")
-          fi
-
+          if [ -n "$ASSET_VERSION" ]; then VERSION_ARGS+=(--version "$ASSET_VERSION"); fi
           if [ -n "${ASSET_IDS//[[:space:]]/}" ]; then
             mkdir -p downloads .batch-work
-            success=0
-            failed=0
+            success=0; failed=0
             while IFS= read -r raw_id || [ -n "$raw_id" ]; do
               id="$(printf '%s' "$raw_id" | tr -d '[:space:]')"
               [ -z "$id" ] && continue
-              if ! [[ "$id" =~ ^[0-9]+$ ]]; then
-                echo "Skipping invalid asset ID: $id"
-                failed=$((failed + 1))
-                continue
-              fi
-              echo "::group::Downloading Roblox asset $id"
-              work=".batch-work/$id"
-              mkdir -p "$work"
+              if ! [[ "$id" =~ ^[0-9]+$ ]]; then failed=$((failed+1)); continue; fi
+              work=".batch-work/$id"; mkdir -p "$work"
               cp download_asset.py convert_roblox_mesh.py "$work/"
               if (cd "$work" && python download_asset.py --asset-id "$id" --asset-kind "$ASSET_KIND" "${VERSION_ARGS[@]}"); then
-                mkdir -p "downloads/$id"
-                cp -a "$work/downloads/." "downloads/$id/"
-                success=$((success + 1))
-                echo "SUCCESS: $id"
+                mkdir -p "downloads/$id"; cp -a "$work/downloads/." "downloads/$id/"; success=$((success+1))
               else
-                mkdir -p "downloads/$id"
-                printf '{"asset_id":"%s","status":"download_failed"}\n' "$id" > "downloads/$id/batch-status.json"
-                failed=$((failed + 1))
-                echo "FAILED: $id"
+                mkdir -p "downloads/$id"; printf '{"asset_id":"%s","status":"download_failed"}\n' "$id" > "downloads/$id/batch-status.json"; failed=$((failed+1))
               fi
-              echo "::endgroup::"
             done <<< "$ASSET_IDS"
-            echo "Batch complete. Successful: $success; failed: $failed"
             printf '{"successful":%s,"failed":%s}\n' "$success" "$failed" > downloads/batch-summary.json
           elif [ -n "$BUNDLE_ID" ]; then
             python download_bundle.py --bundle-id "$BUNDLE_ID" "${VERSION_ARGS[@]}"
@@ -120,8 +105,7 @@ jobs:
           elif [ -n "$SHARE_URL" ]; then
             python download_asset.py --share-url "$SHARE_URL" --asset-kind "$ASSET_KIND" "${VERSION_ARGS[@]}"
           else
-            echo "Provide one or more asset IDs, a bundle ID, or a Marketplace URL."
-            exit 2
+            echo "Provide IDs, a bundle ID, or a Marketplace URL."; exit 2
           fi
       - name: Upload original assets and Blender exports
         uses: actions/upload-artifact@v4
