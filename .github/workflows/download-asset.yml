@@ -59,13 +59,15 @@ jobs:
           BUNDLE_ID: ${{ inputs.bundle_id }}
         run: |
           COMMON_ARGS=(--asset-kind "$ASSET_KIND")
+          VERSION_ARGS=()
           if [ -n "$ASSET_VERSION" ]; then
             COMMON_ARGS+=(--version "$ASSET_VERSION")
+            VERSION_ARGS+=(--version "$ASSET_VERSION")
           fi
           if [ -n "$BUNDLE_ID" ]; then
-            python download_bundle.py --bundle-id "$BUNDLE_ID" ${ASSET_VERSION:+--version "$ASSET_VERSION"}
+            python download_bundle.py --bundle-id "$BUNDLE_ID" "${VERSION_ARGS[@]}"
           elif [[ "$SHARE_URL" =~ /bundles/([0-9]+) ]]; then
-            python download_bundle.py --bundle-id "${BASH_REMATCH[1]}" ${ASSET_VERSION:+--version "$ASSET_VERSION"}
+            python download_bundle.py --bundle-id "${BASH_REMATCH[1]}" "${VERSION_ARGS[@]}"
           elif [ -n "$ASSET_ID" ]; then
             python download_asset.py --asset-id "$ASSET_ID" "${COMMON_ARGS[@]}"
           elif [ -n "$SHARE_URL" ]; then
