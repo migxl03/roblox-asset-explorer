@@ -106,6 +106,86 @@ def _parse_v7(data):
     return "version 7.00", pos, normals, uv, faces.astype(np.int64), lods, metadata
 
 
+def _parse_v1(data, version):
+    """Parse legacy ASCII FileMesh v1.00/v1.01 (one independent vertex per face corner)."""
+    try:
+        lines = data.decode("ascii").splitlines()
+        num_faces = int(lines[1].strip())
+        triples = np.asarray(
+            [[float(v) for v in xyz.split(",")] for xyz in re.findall(r"\\[([^\\]]+)\\]", lines[2])],
+            dtype=np.float32,
+        )
+    except Exception as exc:
+        raise ValueError(f"Malformed ASCII {version} mesh: {exc}") from exc
+    if num_faces <= 0 or len(triples) != num_faces * 9 or triples.shape[1] != 3:
+        raise ValueError(f"Invalid {version} data: expected {num_faces * 9} Vector3 values, got {len(triples)}")
+    corners = triples.reshape((-1, 3, 3))
+    pos = corners[:, 0, :].copy()
+    if version == "version 1.00":
+        pos *= 0.5
+    normals = corners[:, 1, :].copy()
+    uv = corners[:, 2, :2].copy()
+    uv[:, 1] = 1.0 - uv[:, 1]
+    faces = np.arange(num_faces * 3, dtype=np.int64).reshape((-1, 3))
+    if not np.isfinite(pos).all() or not np.isfinite(normals).all() or not np.isfinite(uv).all():
+        raise ValueError("ASCII mesh contains non-finite values")
+    return version, pos, normals, uv, faces, [0, num_faces], {
+        "draco_decoded": False, "chunk_names": [], "skinning_chunk_present": False,
+        "facs_chunk_present": False, "rigging_preserved": False,
+        "uv_attribute_present": True, "normals_attribute_present": True,
+    }
+
+
+def _parse_v2_v3(data, version):
+    """Parse legacy binary v2/v3 static meshes, including LOD0 selection."""
+    nl = data.find(b"\\n")
+    off = nl + 1
+    if version == "version 2.00":
+        if off + 12 > len(data):
+            raise ValueError("Truncated v2 header")
+        header_size, vertex_size, face_size, nv, nf = struct.unpack_from("<HBBII", data, off)
+        num_lods = 0
+        lod_size = 4
+        header_min = 12
+    else:
+        if off + 16 > len(data):
+            raise ValueError("Truncated v3 header")
+        header_size, vertex_size, face_size, lod_size, num_lods, nv, nf = struct.unpack_from("<HBBHHII", data, off)
+        header_min = 16
+    if header_size < header_min or vertex_size not in (36, 40) or face_size != 12:
+        raise ValueError(f"Invalid {version} header: header={header_size}, vertex={vertex_size}, face={face_size}")
+    if not nv or not nf or nv > 5_000_000 or nf > 5_000_000:
+        raise ValueError(f"Invalid {version} vertex/face counts: {nv}/{nf}")
+    vo = off + header_size
+    fo = vo + nv * vertex_size
+    lo = fo + nf * face_size
+    expected_end = lo + num_lods * lod_size
+    if expected_end > len(data):
+        raise ValueError(f"Truncated {version} payload")
+    raw = np.frombuffer(data, dtype="<f4", count=8 * nv, offset=vo).reshape((-1, 8)).copy()
+    pos, normals, uv = raw[:, :3], raw[:, 3:6], raw[:, 6:8]
+    faces = np.frombuffer(data, dtype="<u4", count=nf * 3, offset=fo).reshape((-1, 3)).astype(np.int64)
+    lods = list(np.frombuffer(data, dtype="<u4", count=num_lods, offset=lo)) if num_lods else [0, nf]
+    if len(lods) >= 2 and 0 <= lods[0] < lods[1] <= nf:
+        faces = faces[lods[0]:lods[1]].copy()
+    elif num_lods:
+        raise ValueError(f"Invalid {version} LOD offsets: {lods}")
+    if not len(faces) or faces.min() < 0 or faces.max() >= nv:
+        raise ValueError(f"Invalid {version} face indices")
+    used = np.unique(faces.reshape(-1))
+    remap = np.full(nv, -1, dtype=np.int64)
+    remap[used] = np.arange(len(used))
+    pos, normals, uv = pos[used], normals[used], uv[used]
+    faces = remap[faces]
+    if not np.isfinite(pos).all() or not np.isfinite(normals).all() or not np.isfinite(uv).all():
+        raise ValueError(f"{version} contains non-finite vertex attributes")
+    return version, pos, normals, uv, faces, lods, {
+        "draco_decoded": False, "chunk_names": [], "skinning_chunk_present": False,
+        "facs_chunk_present": False, "rigging_preserved": False,
+        "uv_attribute_present": True, "normals_attribute_present": True,
+    }
+
+
 def parse_mesh(path):
     data = path.read_bytes()
     nl = data.find(b"\n")
@@ -119,7 +199,7 @@ def parse_mesh(path):
     if version == "version 7.00":
         return _parse_v7(data)
     if version not in ("version 4.00", "version 4.01"):
-        raise ValueError(f"Unsupported {version}; converter supports static v4.00/v4.01 and Draco v7.00 meshes")
+        raise ValueError(f"Unsupported {version}; converter supports static v1.00-v4.01 and Draco v7.00 meshes")
 
     off = nl + 1
     hs, lod_type, nv, nf, nlod, nb = struct.unpack_from("<HHIIHH", data, off)
