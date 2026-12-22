@@ -1,73 +1,226 @@
 #!/usr/bin/env python3
-"""Convert static Roblox FileMesh v4.00/v4.01 plus PNG texture to GLB and OBJ."""
-import argparse, json, struct
+"""Convert Roblox FileMesh v4.00/v4.01 and v7.00 (Draco) plus PNG texture to GLB and OBJ."""
+import argparse, json, struct, re
 from pathlib import Path
 import numpy as np
 import trimesh
 from PIL import Image
 
+
+def _parse_v7(data):
+    """Read the chunked v7 container and decode its COREMESH v2 Draco stream."""
+    nl = data.find(b"\\n")
+    if nl < 0:
+        raise ValueError("Missing Roblox mesh header")
+    body = data[nl + 1:]
+    chunks = {}
+    off = 0
+    while off < len(body):
+        if off + 16 > len(body):
+            raise ValueError(f"Truncated v7 chunk header at byte {off}")
+        raw_name = body[off:off + 8]
+        name = raw_name.rstrip(b"\\0").decode("ascii", errors="replace")
+        chunk_version, chunk_size = struct.unpack_from("<II", body, off + 8)
+        off += 16
+        end = off + chunk_size
+        if end > len(body):
+            raise ValueError(f"Truncated {name} chunk: needs {chunk_size} bytes")
+        chunks[name] = (chunk_version, body[off:end])
+        off = end
+
+    if "COREMESH" not in chunks:
+        raise ValueError("v7 mesh has no COREMESH chunk")
+    core_version, core = chunks["COREMESH"]
+    if core_version != 2:
+        raise ValueError(f"Unsupported v7 COREMESH chunk version {core_version}; expected 2")
+    if len(core) < 4:
+        raise ValueError("Truncated COREMESH v2 payload")
+    bitstream_size, = struct.unpack_from("<I", core, 0)
+    if bitstream_size <= 0 or bitstream_size > len(core) - 4:
+        raise ValueError(f"Invalid Draco bitstream size {bitstream_size} in {len(core)}-byte COREMESH")
+    bitstream = core[4:4 + bitstream_size]
+
+    try:
+        import DracoPy
+    except ImportError as exc:
+        raise RuntimeError("Roblox v7 requires DracoPy. Install dependencies with: pip install -r requirements.txt") from exc
+    try:
+        decoded = DracoPy.decode(bitstream)
+    except Exception as exc:
+        raise RuntimeError(f"Draco decompression failed: {exc}") from exc
+
+    pos = np.asarray(decoded.points, dtype=np.float32)
+    faces = np.asarray(decoded.faces, dtype=np.int64)
+    if pos.ndim != 2 or pos.shape[1] != 3 or not len(pos):
+        raise ValueError(f"Draco returned invalid position array: {pos.shape}")
+    if faces.ndim != 2 or faces.shape[1] != 3 or not len(faces):
+        raise ValueError(f"Draco returned invalid triangle array: {faces.shape}")
+    if faces.min() < 0 or faces.max() >= len(pos):
+        raise ValueError("Draco returned face indices outside the vertex array")
+
+    uv_attr = getattr(decoded, "tex_coord", None)
+    if uv_attr is None:
+        uv = np.zeros((len(pos), 2), dtype=np.float32)
+    else:
+        uv = np.asarray(uv_attr, dtype=np.float32)
+        if uv.ndim != 2 or uv.shape[1] < 2 or len(uv) != len(pos):
+            raise ValueError(f"Draco UV attribute does not match positions: {uv.shape} vs {pos.shape}")
+        uv = uv[:, :2].copy()
+
+    normal_attr = getattr(decoded, "normals", None)
+    if normal_attr is not None:
+        normals = np.asarray(normal_attr, dtype=np.float32)
+    else:
+        normals = None
+    if normals is None or normals.shape != pos.shape:
+        temp = trimesh.Trimesh(vertices=pos, faces=faces, process=False)
+        normals = np.asarray(temp.vertex_normals, dtype=np.float32)
+
+    lods = []
+    if "LODS" in chunks:
+        lod_version, lod_data = chunks["LODS"]
+        if lod_version == 1 and len(lod_data) >= 7:
+            _lod_type, _high_quality = struct.unpack_from("<HB", lod_data, 0)
+            count, = struct.unpack_from("<I", lod_data, 3)
+            if count and 7 + count * 4 <= len(lod_data):
+                lods = list(struct.unpack_from(f"<{count}I", lod_data, 7))
+                if len(lods) >= 2 and 0 <= lods[0] < lods[1] <= len(faces):
+                    faces = faces[lods[0]:lods[1]].copy()
+                elif any(lods):
+                    # Preserve the decoded geometry rather than applying malformed offsets.
+                    lods = []
+
+    metadata = {
+        "draco_decoded": True,
+        "chunk_names": sorted(chunks.keys()),
+        "skinning_chunk_present": "SKINNING" in chunks,
+        "facs_chunk_present": "FACS" in chunks,
+        "rigging_preserved": False,
+        "uv_attribute_present": uv_attr is not None,
+        "normals_attribute_present": normal_attr is not None,
+    }
+    if not len(faces):
+        raise ValueError("No triangles remain after selecting LOD0")
+    if not np.isfinite(pos).all() or not np.isfinite(uv).all() or not np.isfinite(normals).all():
+        raise ValueError("Decoded v7 mesh contains non-finite vertex attributes")
+    return "version 7.00", pos, normals, uv, faces.astype(np.int64), lods, metadata
+
+
 def parse_mesh(path):
-    data=path.read_bytes()
-    # Roblox mesh headers may contain a UTF-8 BOM or non-ASCII metadata after the version.
-    # Find the actual LF byte and parse only the leading version token.
-    nl=data.find(bytes([10]))
-    if nl<0: raise ValueError("Missing Roblox mesh header")
-    header=data[:nl].decode("utf-8-sig", errors="replace").strip()
-    import re
-    match=re.match(r"^(version\s+4\.0[01])", header, flags=re.IGNORECASE)
+    data = path.read_bytes()
+    nl = data.find(b"\\n")
+    if nl < 0:
+        raise ValueError("Missing Roblox mesh header")
+    header = data[:nl].decode("utf-8-sig", errors="replace").strip()
+    match = re.match(r"^(version\\s+[0-9]+\\.[0-9]+)", header, flags=re.IGNORECASE)
     if not match:
         raise ValueError(f"Unsupported Roblox mesh header: {header!r}")
-    version=match.group(1).lower()
-    if version not in ("version 4.00","version 4.01"):
-        raise ValueError(f"Unsupported {version}; converter currently supports static v4.00/v4.01 meshes")
-    off=nl+1
-    hs,lod_type,nv,nf,nlod,nb=struct.unpack_from("<HHIIHH",data,off)
-    if hs<24 or not nv or not nf or nlod<2: raise ValueError("Invalid v4 mesh header")
-    if nb: raise ValueError(f"Skinned mesh with {nb} bones is not supported by this static accessory converter")
-    vo=off+hs; stride=40; fo=vo+nv*stride; lo=fo+nf*12
-    if lo+nlod*4>len(data): raise ValueError("Truncated mesh payload")
-    v=np.ndarray((nv,8),dtype="<f4",buffer=data,offset=vo,strides=(stride,4)).copy()
-    faces=np.frombuffer(data,dtype="<u4",count=nf*3,offset=fo).reshape((-1,3)).copy()
-    lods=np.frombuffer(data,dtype="<u4",count=nlod,offset=lo).copy()
-    if lods[0]!=0 or lods[1]<=lods[0] or lods[1]>nf: raise ValueError(f"Invalid LOD offsets: {lods.tolist()}")
-    faces=faces[int(lods[0]):int(lods[1])]
-    if not faces.size or faces.max()>=nv: raise ValueError("Invalid face indices")
-    used=np.unique(faces.reshape(-1)); remap=np.full(nv,-1,dtype=np.int64); remap[used]=np.arange(len(used))
-    v=v[used]; faces=remap[faces]
-    if not np.isfinite(v).all() or np.max(np.abs(v[:,:3]))>1e5: raise ValueError("Invalid vertex values")
-    return version,v[:,:3],v[:,3:6],v[:,6:8],faces,lods.tolist()
+    version = match.group(1).lower()
+    if version == "version 7.00":
+        return _parse_v7(data)
+    if version not in ("version 4.00", "version 4.01"):
+        raise ValueError(f"Unsupported {version}; converter supports static v4.00/v4.01 and Draco v7.00 meshes")
+
+    off = nl + 1
+    hs, lod_type, nv, nf, nlod, nb = struct.unpack_from("<HHIIHH", data, off)
+    if hs < 24 or not nv or not nf or nlod < 2:
+        raise ValueError("Invalid v4 mesh header")
+    if nb:
+        raise ValueError(f"Skinned v4 mesh with {nb} bones is not supported by this static accessory converter")
+    vo = off + hs
+    stride = 40
+    fo = vo + nv * stride
+    lo = fo + nf * 12
+    if lo + nlod * 4 > len(data):
+        raise ValueError("Truncated mesh payload")
+    v = np.ndarray((nv, 8), dtype="<f4", buffer=data, offset=vo, strides=(stride, 4)).copy()
+    faces = np.frombuffer(data, dtype="<u4", count=nf * 3, offset=fo).reshape((-1, 3)).copy()
+    lods = np.frombuffer(data, dtype="<u4", count=nlod, offset=lo).copy()
+    if lods[0] != 0 or lods[1] <= lods[0] or lods[1] > nf:
+        raise ValueError(f"Invalid LOD offsets: {lods.tolist()}")
+    faces = faces[int(lods[0]):int(lods[1])]
+    if not faces.size or faces.max() >= nv:
+        raise ValueError("Invalid face indices")
+    used = np.unique(faces.reshape(-1))
+    remap = np.full(nv, -1, dtype=np.int64)
+    remap[used] = np.arange(len(used))
+    v = v[used]
+    faces = remap[faces]
+    if not np.isfinite(v).all() or np.max(np.abs(v[:, :3])) > 1e5:
+        raise ValueError("Invalid vertex values")
+    metadata = {"draco_decoded": False, "chunk_names": [], "skinning_chunk_present": False,
+                "facs_chunk_present": False, "rigging_preserved": False,
+                "uv_attribute_present": True, "normals_attribute_present": True}
+    return version, v[:, :3], v[:, 3:6], v[:, 6:8], faces, lods.tolist(), metadata
+
 
 def main():
-    p=argparse.ArgumentParser()
-    p.add_argument("--mesh",type=Path,required=True); p.add_argument("--texture",type=Path,required=True)
-    p.add_argument("--out-dir",type=Path,required=True); p.add_argument("--name",default="roblox-accessory")
-    a=p.parse_args(); a.out_dir.mkdir(parents=True,exist_ok=True)
-    version,pos,norm,uv,faces,lods=parse_mesh(a.mesh)
-    img=Image.open(a.texture).convert("RGBA"); img.name=f"{a.name}-texture.png"
-    mat=trimesh.visual.material.PBRMaterial(name=f"{a.name}-material",baseColorTexture=img,metallicFactor=0.0,roughnessFactor=1.0,doubleSided=True)
-    glbmesh=trimesh.Trimesh(vertices=pos,faces=faces,vertex_normals=norm,visual=trimesh.visual.TextureVisuals(uv=uv,material=mat),process=False)
-    glb=a.out_dir/f"{a.name}.glb"; glbmesh.export(glb,file_type="glb")
-    objuv=uv.copy(); objuv[:,1]=1.0-objuv[:,1]
-    objmesh=trimesh.Trimesh(vertices=pos,faces=faces,vertex_normals=norm,visual=trimesh.visual.TextureVisuals(uv=objuv,material=mat),process=False)
-    obj=a.out_dir/f"{a.name}.obj"; objmesh.export(obj,file_type="obj")
-    mtl=a.out_dir/"material.mtl"; texture=a.out_dir/f"{a.name}-texture.png"
+    p = argparse.ArgumentParser()
+    p.add_argument("--mesh", type=Path, required=True)
+    p.add_argument("--texture", type=Path, required=True)
+    p.add_argument("--out-dir", type=Path, required=True)
+    p.add_argument("--name", default="roblox-accessory")
+    a = p.parse_args()
+    a.out_dir.mkdir(parents=True, exist_ok=True)
+    version, pos, norm, uv, faces, lods, metadata = parse_mesh(a.mesh)
+
+    img = Image.open(a.texture).convert("RGBA")
+    img.name = f"{a.name}-texture.png"
+    mat = trimesh.visual.material.PBRMaterial(
+        name=f"{a.name}-material", baseColorTexture=img,
+        metallicFactor=0.0, roughnessFactor=1.0, doubleSided=True
+    )
+    glbmesh = trimesh.Trimesh(
+        vertices=pos, faces=faces, vertex_normals=norm,
+        visual=trimesh.visual.TextureVisuals(uv=uv, material=mat), process=False
+    )
+    glb = a.out_dir / f"{a.name}.glb"
+    glbmesh.export(glb, file_type="glb")
+
+    objuv = uv.copy()
+    objuv[:, 1] = 1.0 - objuv[:, 1]
+    objmesh = trimesh.Trimesh(
+        vertices=pos, faces=faces, vertex_normals=norm,
+        visual=trimesh.visual.TextureVisuals(uv=objuv, material=mat), process=False
+    )
+    obj = a.out_dir / f"{a.name}.obj"
+    objmesh.export(obj, file_type="obj")
+    mtl = a.out_dir / "material.mtl"
+    texture = a.out_dir / f"{a.name}-texture.png"
     if not texture.exists():
-        candidates=list(a.out_dir.glob("*.png"))
-        if candidates: candidates[0].replace(texture)
-        else: img.save(texture)
+        candidates = list(a.out_dir.glob("*.png"))
+        if candidates:
+            candidates[0].replace(texture)
+        else:
+            img.save(texture)
     if mtl.exists():
-        import re
-        mtl.write_text(re.sub(r"(?m)^(map_Kd\s+).+$",lambda m:m.group(1)+texture.name,mtl.read_text()),encoding="utf-8")
-    scene=trimesh.load(glb,force="scene"); geos=list(scene.geometry.values())
-    if len(geos)!=1: raise RuntimeError("GLB validation: expected one mesh")
-    gm=geos[0]; tex=getattr(getattr(gm.visual,"material",None),"baseColorTexture",None)
-    if len(gm.vertices)!=len(pos) or len(gm.faces)!=len(faces) or tex is None or tex.size!=img.size:
+        import re as _re
+        mtl.write_text(
+            _re.sub(r"(?m)^(map_Kd\\s+).+$", lambda m: m.group(1) + texture.name,
+                    mtl.read_text(encoding="utf-8")), encoding="utf-8"
+        )
+
+    scene = trimesh.load(glb, force="scene")
+    geos = list(scene.geometry.values())
+    if len(geos) != 1:
+        raise RuntimeError("GLB validation: expected one mesh")
+    gm = geos[0]
+    tex = getattr(getattr(gm.visual, "material", None), "baseColorTexture", None)
+    if len(gm.vertices) != len(pos) or len(gm.faces) != len(faces) or tex is None or tex.size != img.size:
         raise RuntimeError("GLB geometry/embedded texture validation failed")
-    if not obj.exists() or not mtl.exists() or not texture.exists() or texture.name not in mtl.read_text():
+    if not obj.exists() or not mtl.exists() or not texture.exists() or texture.name not in mtl.read_text(encoding="utf-8"):
         raise RuntimeError("OBJ/MTL/PNG bundle validation failed")
-    report={"source_mesh_version":version,"vertices":len(pos),"lod0_triangles":len(faces),"lod_offsets":lods,
-            "texture":texture.name,"texture_size":list(img.size),"outputs":[glb.name,obj.name,mtl.name,texture.name],
-            "glb_reopened_and_validated":True,"glb_embedded_texture_validated":True,"obj_bundle_validated":True}
-    (a.out_dir/f"{a.name}-conversion-report.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
-    print(json.dumps(report,indent=2))
-if __name__=="__main__": main()
+
+    report = {
+        "source_mesh_version": version, "vertices": len(pos), "lod0_triangles": len(faces),
+        "lod_offsets": list(lods), "texture": texture.name, "texture_size": list(img.size),
+        "outputs": [glb.name, obj.name, mtl.name, texture.name],
+        "glb_reopened_and_validated": True, "glb_embedded_texture_validated": True,
+        "obj_bundle_validated": True, **metadata
+    }
+    (a.out_dir / f"{a.name}-conversion-report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    print(json.dumps(report, indent=2))
+
+
+if __name__ == "__main__":
+    main()
