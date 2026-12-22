@@ -187,12 +187,8 @@ def main():
     objmesh.export(obj, file_type="obj")
     mtl = a.out_dir / "material.mtl"
     texture = a.out_dir / f"{a.name}-texture.png"
-    if not texture.exists():
-        candidates = list(a.out_dir.glob("*.png"))
-        if candidates:
-            candidates[0].replace(texture)
-        else:
-            img.save(texture)
+    # Keep the downloaded dependency intact: several bundle parts can share one texture.
+    img.save(texture, format="PNG")
     if mtl.exists():
         import re as _re
         mtl.write_text(
