@@ -138,7 +138,7 @@ def _parse_v1(data, version):
 
 def _parse_v2_v3(data, version):
     """Parse legacy binary v2/v3 static meshes, including LOD0 selection."""
-    nl = data.find(b"\\n")
+    nl = data.find(bytes([10]))
     off = nl + 1
     if version == "version 2.00":
         if off + 12 > len(data):
