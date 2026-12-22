@@ -3,6 +3,19 @@ name: Download Roblox Asset
 on:
   workflow_dispatch:
     inputs:
+      asset_ids:
+        description: "Batch: one Roblox asset ID per line (leave blank for single asset/bundle)"
+        required: false
+        default: |
+          18187931433
+          11467049586
+          16052493267
+          106693712756348
+          12269582237
+          524276830
+          5444354448
+          71766497972432
+        type: string
       asset_id:
         description: "Roblox asset ID (leave blank when using a share URL)"
         required: false
@@ -51,37 +64,69 @@ jobs:
         run: python -m pip install -r requirements.txt
       - name: Validate downloader scripts
         run: python -m py_compile download_asset.py download_bundle.py convert_roblox_mesh.py
-      - name: Download original asset through Roblox Open Cloud
+      - name: Download assets through Roblox Open Cloud
         env:
           ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
+          ASSET_IDS: ${{ inputs.asset_ids }}
           ASSET_ID: ${{ inputs.asset_id }}
           SHARE_URL: ${{ inputs.share_url }}
           ASSET_KIND: ${{ inputs.asset_kind }}
           ASSET_VERSION: ${{ inputs.version }}
           BUNDLE_ID: ${{ inputs.bundle_id }}
         run: |
-          COMMON_ARGS=(--asset-kind "$ASSET_KIND")
+          set -uo pipefail
           VERSION_ARGS=()
           if [ -n "$ASSET_VERSION" ]; then
-            COMMON_ARGS+=(--version "$ASSET_VERSION")
             VERSION_ARGS+=(--version "$ASSET_VERSION")
           fi
-          if [ -n "$BUNDLE_ID" ]; then
+
+          if [ -n "${ASSET_IDS//[[:space:]]/}" ]; then
+            mkdir -p downloads .batch-work
+            success=0
+            failed=0
+            while IFS= read -r raw_id || [ -n "$raw_id" ]; do
+              id="$(printf '%s' "$raw_id" | tr -d '[:space:]')"
+              [ -z "$id" ] && continue
+              if ! [[ "$id" =~ ^[0-9]+$ ]]; then
+                echo "Skipping invalid asset ID: $id"
+                failed=$((failed + 1))
+                continue
+              fi
+              echo "::group::Downloading Roblox asset $id"
+              work=".batch-work/$id"
+              mkdir -p "$work"
+              cp download_asset.py convert_roblox_mesh.py "$work/"
+              if (cd "$work" && python download_asset.py --asset-id "$id" --asset-kind "$ASSET_KIND" "${VERSION_ARGS[@]}"); then
+                mkdir -p "downloads/$id"
+                cp -a "$work/downloads/." "downloads/$id/"
+                success=$((success + 1))
+                echo "SUCCESS: $id"
+              else
+                mkdir -p "downloads/$id"
+                printf '{"asset_id":"%s","status":"download_failed"}\n' "$id" > "downloads/$id/batch-status.json"
+                failed=$((failed + 1))
+                echo "FAILED: $id"
+              fi
+              echo "::endgroup::"
+            done <<< "$ASSET_IDS"
+            echo "Batch complete. Successful: $success; failed: $failed"
+            printf '{"successful":%s,"failed":%s}\n' "$success" "$failed" > downloads/batch-summary.json
+          elif [ -n "$BUNDLE_ID" ]; then
             python download_bundle.py --bundle-id "$BUNDLE_ID" "${VERSION_ARGS[@]}"
           elif [[ "$SHARE_URL" =~ /bundles/([0-9]+) ]]; then
             python download_bundle.py --bundle-id "${BASH_REMATCH[1]}" "${VERSION_ARGS[@]}"
           elif [ -n "$ASSET_ID" ]; then
-            python download_asset.py --asset-id "$ASSET_ID" "${COMMON_ARGS[@]}"
+            python download_asset.py --asset-id "$ASSET_ID" --asset-kind "$ASSET_KIND" "${VERSION_ARGS[@]}"
           elif [ -n "$SHARE_URL" ]; then
-            python download_asset.py --share-url "$SHARE_URL" "${COMMON_ARGS[@]}"
+            python download_asset.py --share-url "$SHARE_URL" --asset-kind "$ASSET_KIND" "${VERSION_ARGS[@]}"
           else
-            echo "Provide an asset ID, bundle ID, or Marketplace URL."
+            echo "Provide one or more asset IDs, a bundle ID, or a Marketplace URL."
             exit 2
           fi
-      - name: Upload original asset and report
+      - name: Upload original assets and Blender exports
         uses: actions/upload-artifact@v4
         with:
-          name: roblox-download-${{ github.run_number }}
+          name: roblox-batch-download-${{ github.run_number }}
           path: downloads/
           if-no-files-found: error
           retention-days: 7
