@@ -68,7 +68,7 @@ class RobloxLegacyMeshTests(unittest.TestCase):
 
     def test_v3_binary_mesh_lod0(self):
         # HeaderV3: 16 bytes; vertex records 36 bytes (8 floats + 4 tangent bytes).
-        header = struct.pack("<HBBHHII",16,36,12,4,3,4,2)
+        header = struct.pack("<HBBHHII",16,36,12,4,4,4,2)
         verts = b"".join([
             struct.pack("<8f", *v) + bytes([127,127,0,254])
             for v in [(0,0,0,0,0,1,0,0),(1,0,0,0,0,1,1,0),(1,1,0,0,0,1,1,1),(0,1,0,0,0,1,0,1)]
