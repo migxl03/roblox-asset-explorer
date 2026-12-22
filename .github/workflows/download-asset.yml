@@ -11,7 +11,7 @@ on:
       bundle_id:
         description: "Roblox bundle ID (optional; use this for avatar bundles)"
         required: false
-        default: "181271821741240"
+        default: ""
         type: string
       share_url:
         description: "Roblox Marketplace asset or bundle URL (optional)"
