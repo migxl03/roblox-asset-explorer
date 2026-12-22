@@ -91,7 +91,15 @@ def main() -> int:
             name=f"roblox-bundle-{a.bundle_id}-item-{row['id']}-mesh-{mesh['asset_id']}"
             try:
                 subprocess.run([sys.executable,"convert_roblox_mesh.py","--mesh",mesh["file"],"--texture",texture["file"],"--out-dir",str(out),"--name",name],check=True,timeout=180)
-                report["blender_ready_files"].extend([str(out/f"{name}.glb"),str(out/f"{name}.obj"),str(out/"material.mtl"),str(out/f"{name}-texture.png")])
+                # Give every OBJ its own MTL so later bundle parts cannot overwrite its texture link.
+                obj_path=out/f"{name}.obj"
+                shared_mtl=out/"material.mtl"
+                item_mtl=out/f"{name}.mtl"
+                if shared_mtl.exists():
+                    shutil.copy2(shared_mtl,item_mtl)
+                    obj_text=obj_path.read_text(encoding="utf-8",errors="replace")
+                    obj_path.write_text(obj_text.replace("mtllib material.mtl",f"mtllib {item_mtl.name}"),encoding="utf-8")
+                report["blender_ready_files"].extend([str(out/f"{name}.glb"),str(obj_path),str(item_mtl),str(out/f"{name}-texture.png")])
             except Exception as e:
                 report["unsupported"].append({"file":mesh["file"],"reason":f"Conversion failed: {e}"})
 
