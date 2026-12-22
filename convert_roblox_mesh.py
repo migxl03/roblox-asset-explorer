@@ -9,7 +9,7 @@ from PIL import Image
 
 def _parse_v7(data):
     """Read the chunked v7 container and decode its COREMESH v2 Draco stream."""
-    nl = data.find(b"\\n")
+    nl = data.find(b"\n")
     if nl < 0:
         raise ValueError("Missing Roblox mesh header")
     body = data[nl + 1:]
@@ -19,7 +19,7 @@ def _parse_v7(data):
         if off + 16 > len(body):
             raise ValueError(f"Truncated v7 chunk header at byte {off}")
         raw_name = body[off:off + 8]
-        name = raw_name.rstrip(b"\\0").decode("ascii", errors="replace")
+        name = raw_name.rstrip(b"\0").decode("ascii", errors="replace")
         chunk_version, chunk_size = struct.unpack_from("<II", body, off + 8)
         off += 16
         end = off + chunk_size
@@ -108,11 +108,11 @@ def _parse_v7(data):
 
 def parse_mesh(path):
     data = path.read_bytes()
-    nl = data.find(b"\\n")
+    nl = data.find(b"\n")
     if nl < 0:
         raise ValueError("Missing Roblox mesh header")
     header = data[:nl].decode("utf-8-sig", errors="replace").strip()
-    match = re.match(r"^(version\\s+[0-9]+\\.[0-9]+)", header, flags=re.IGNORECASE)
+    match = re.match(r"^(version\s+[0-9]+\.[0-9]+)", header, flags=re.IGNORECASE)
     if not match:
         raise ValueError(f"Unsupported Roblox mesh header: {header!r}")
     version = match.group(1).lower()
@@ -196,7 +196,7 @@ def main():
     if mtl.exists():
         import re as _re
         mtl.write_text(
-            _re.sub(r"(?m)^(map_Kd\\s+).+$", lambda m: m.group(1) + texture.name,
+            _re.sub(r"(?m)^(map_Kd\s+).+$", lambda m: m.group(1) + texture.name,
                     mtl.read_text(encoding="utf-8")), encoding="utf-8"
         )
 
