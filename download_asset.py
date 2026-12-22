@@ -212,7 +212,7 @@ def main() -> int:
 
     # Classic clothing is a 2D image asset, not a 3D mesh. Preserve every
     # downloaded source file and expose the referenced image under a clear name.
-    image_files = [p for p in downloaded_files if p.suffix.lower() in (".png", ".jpg")]
+    image_files = [p for p in downloaded_files if p.suffix.lower() in (".png", ".jpg", ".jpeg")]
     if args.asset_kind in ("classic-shirt", "classic-tshirt", "classic-pants"):
         if not image_files:
             print("Classic clothing was requested, but Roblox delivered no PNG/JPG image in the asset or its references.", file=sys.stderr)
@@ -258,6 +258,18 @@ def main() -> int:
     else:
         report["asset_kind"] = "3d-or-unknown"
         report["note"] = "Original payloads preserved. No supported static v4 mesh plus texture pair was found."
+    # Copy recognized native Blender formats unchanged; keep source payloads alongside them.
+    native_exts = {".blend", ".glb", ".gltf", ".fbx", ".obj", ".stl", ".ply", ".dae", ".abc", ".usd", ".usda", ".usdc"}
+    blender_dir = out_dir / "blender-ready"
+    blender_dir.mkdir(exist_ok=True)
+    blender_ready = []
+    for source in downloaded_files:
+        if source.suffix.lower() in native_exts:
+            target = blender_dir / source.name
+            if not target.exists(): shutil.copy2(source, target)
+            blender_ready.append(str(target))
+    if blender_ready: report["blender_ready_files"] = blender_ready
+    report["format_support"] = {"native_blender_formats_copied_unchanged": sorted(native_exts), "static_roblox_filemesh_v4_to_glb_obj": True, "classic_clothing_textures": True, "skinned_meshes": False, "full_rigged_avatar_assembly": False}
     report_path = out_dir / f"asset-{args.asset_id}-report.json"
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(report, ensure_ascii=False, indent=2))
