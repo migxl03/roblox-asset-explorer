@@ -46,9 +46,9 @@ Choose the format in **Actions → Download Roblox Asset → Run workflow**. The
 
 The **Download Roblox Asset** workflow accepts an individual asset ID, a bundle ID, or a Marketplace URL. For avatar bundles it calls the public Catalog API `GET /v1/bundles/{bundleId}/details`, downloads each returned entry whose type is `Asset`, and follows asset references for mesh and texture dependencies.
 
-The downloader preserves original payloads and identifies common Blender formats (`.blend`, `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl`, `.ply`, `.dae`, `.abc`, `.usd`, `.usda`, `.usdc`). Recognized native files are copied unchanged into `downloads/blender-ready/`. Static Roblox FileMesh v4.00/v4.01 meshes with a discovered image dependency are converted to textured `.glb` and `.obj + .mtl + .png`.
+The downloader preserves original payloads and identifies common Blender formats (`.blend`, `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl`, `.ply`, `.dae`, `.abc`, `.usd`, `.usda`, `.usdc`). Recognized native files are copied unchanged into `downloads/blender-ready/`. Static Roblox FileMesh v4.00/v4.01 and Draco-compressed v7.00 meshes with a discovered image dependency are converted to textured `.glb` and `.obj + .mtl + .png`.
 
-Important limits: this is not a universal Roblox rig/animation converter. Skinned meshes, automatic full avatar rig assembly, unsupported bundle entry types, and missing/permission-restricted dependencies are reported rather than fabricated. A GLB reader validation is not the same as opening the file in the Blender application.
+Important limits: this is not a universal Roblox rig/animation converter. v7 skinning/FACS data is detected but exported geometry is static; v4 skinned meshes, automatic full avatar rig assembly, unsupported bundle entry types, and missing/permission-restricted dependencies are reported rather than fabricated. A GLB reader validation is not the same as opening the file in the Blender application.
 
 
 ### Roblox mesh compatibility
