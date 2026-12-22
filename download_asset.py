@@ -246,7 +246,7 @@ def main() -> int:
                 str(out_dir / "material.mtl"),
                 str(out_dir / f"roblox-accessory-{args.asset_id}-texture.png"),
             ]
-            report["note"] = "Roblox FileMesh converted to GLB and OBJ/MTL/PNG. GLB was reopened and checked for geometry and embedded texture; this is not a Blender application launch test."
+            report["note"] = "Roblox FileMesh v4 or Draco-compressed v7 geometry converted to GLB and OBJ/MTL/PNG. v7 SKINNING/FACS data is not transferred, so those outputs are static. GLB was reopened and checked for geometry and embedded texture; this is not a Blender application launch test."
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as exc:
             report["asset_kind"] = "3d-conversion-failed"
             report["error"] = f"Mesh conversion failed: {exc}"
@@ -257,7 +257,7 @@ def main() -> int:
         report["note"] = "Roblox delivered an image asset. Original image bytes are preserved; this is not a 3D mesh."
     else:
         report["asset_kind"] = "3d-or-unknown"
-        report["note"] = "Original payloads preserved. No supported static v4 mesh plus texture pair was found."
+        report["note"] = "Original payloads preserved. No supported static v4/v7 mesh plus texture pair was found."
     # Copy recognized native Blender formats unchanged; keep source payloads alongside them.
     native_exts = {".blend", ".glb", ".gltf", ".fbx", ".obj", ".stl", ".ply", ".dae", ".abc", ".usd", ".usda", ".usdc"}
     blender_dir = out_dir / "blender-ready"
@@ -269,7 +269,7 @@ def main() -> int:
             if not target.exists(): shutil.copy2(source, target)
             blender_ready.append(str(target))
     if blender_ready: report["blender_ready_files"] = blender_ready
-    report["format_support"] = {"native_blender_formats_copied_unchanged": sorted(native_exts), "static_roblox_filemesh_v4_to_glb_obj": True, "classic_clothing_textures": True, "skinned_meshes": False, "full_rigged_avatar_assembly": False}
+    report["format_support"] = {"native_blender_formats_copied_unchanged": sorted(native_exts), "static_roblox_filemesh_v4_to_glb_obj": True, "roblox_filemesh_v7_draco_to_glb_obj_static": True, "v7_rigging_and_facs_preserved": False, "v4_skinned_meshes_supported": False, "classic_clothing_textures": True, "full_rigged_avatar_assembly": False}
     report_path = out_dir / f"asset-{args.asset_id}-report.json"
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(report, ensure_ascii=False, indent=2))
