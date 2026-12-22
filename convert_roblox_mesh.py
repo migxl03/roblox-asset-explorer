@@ -112,7 +112,7 @@ def _parse_v1(data, version):
         lines = data.decode("ascii").splitlines()
         num_faces = int(lines[1].strip())
         triples = np.asarray(
-            [[float(v) for v in xyz.split(",")] for xyz in re.findall(r"\\[([^\\]]+)\\]", lines[2])],
+            [[float(v) for v in xyz.split(",")] for xyz in re.findall(r"\[([^\]]+)\]", lines[2])],
             dtype=np.float32,
         )
     except Exception as exc:
