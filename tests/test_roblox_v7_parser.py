@@ -49,5 +49,41 @@ class RobloxV7ParserTests(unittest.TestCase):
             convert_roblox_mesh._parse_v7(malformed)
 
 
+class RobloxLegacyMeshTests(unittest.TestCase):
+    def test_v1_ascii_mesh_and_scale_correction(self):
+        # One triangle: three corners, each with position, normal and UV Vector3.
+        values = [
+            "[2,0,0][0,0,1][0,0,0]",
+            "[0,2,0][0,0,1][1,0,0]",
+            "[0,0,2][0,0,1][0,1,0]",
+        ]
+        payload = ("version 1.00\n1\n" + "".join(values) + "\n").encode("ascii")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "v1.mesh"; path.write_bytes(payload)
+            version, pos, normals, uv, faces, lods, meta = convert_roblox_mesh.parse_mesh(path)
+        self.assertEqual(version, "version 1.00")
+        np.testing.assert_allclose(pos, [[1,0,0],[0,1,0],[0,0,1]])
+        np.testing.assert_allclose(uv[:,1], [1,1,0])
+        self.assertEqual(faces.shape, (1,3))
+
+    def test_v3_binary_mesh_lod0(self):
+        # HeaderV3: 16 bytes; vertex records 36 bytes (8 floats + 4 tangent bytes).
+        header = struct.pack("<HBBHHII",16,36,12,4,3,4,2)
+        verts = b"".join([
+            struct.pack("<8f", *v) + bytes([127,127,0,254])
+            for v in [(0,0,0,0,0,1,0,0),(1,0,0,0,0,1,1,0),(1,1,0,0,0,1,1,1),(0,1,0,0,0,1,0,1)]
+        ])
+        faces = struct.pack("<6I",0,1,2,0,2,3)
+        lods = struct.pack("<4I",0,2,2,2)
+        payload = b"version 3.01\n" + header + verts + faces + lods
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "v3.mesh"; path.write_bytes(payload)
+            version, pos, normals, uv, triangles, offsets, meta = convert_roblox_mesh.parse_mesh(path)
+        self.assertEqual(version, "version 3.01")
+        self.assertEqual(triangles.shape, (2,3))
+        self.assertEqual(offsets, [0,2,2,2])
+        self.assertEqual(len(pos),4)
+
+
 if __name__ == "__main__":
     unittest.main()
