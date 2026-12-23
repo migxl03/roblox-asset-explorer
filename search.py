@@ -23,6 +23,8 @@ def main() -> int:
     parser.add_argument("--verified-only", action="store_true", help="Only include verified creators")
     args = parser.parse_args()
 
+    if not args.query.strip():
+        parser.error("--query must not be empty or whitespace-only")
     key = os.environ.get("ROBLOX_API_KEY")
     if not key:
         print("Missing ROBLOX_API_KEY environment variable. Add it as a repository Actions secret.", file=sys.stderr)
