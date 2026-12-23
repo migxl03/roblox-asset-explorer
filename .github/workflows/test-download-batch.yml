@@ -5,7 +5,7 @@ on:
     paths:
       - "download_batch.py"
       - "download_asset.py"
-      - "convert_roblox_mesh.py, convert_roblox_model.py"
+      - "convert_roblox_mesh.py"\n      - "convert_roblox_model.py"
       - "tests/test_download_batch.py"
       - ".github/workflows/test-download-batch.yml"
   pull_request:
