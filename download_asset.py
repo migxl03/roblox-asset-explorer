@@ -17,11 +17,43 @@ import requests
 BASE_URL = "https://apis.roblox.com/asset-delivery-api/v1/assetId"
 
 
+def _request_with_retry(url: str, *, headers: dict[str, str], timeout: int) -> requests.Response:
+    """Retry transient Roblox/CDN errors without retrying permanent 4xx failures."""
+    import time
+    for attempt in range(5):
+        try:
+            response = requests.get(url, headers=headers, timeout=timeout)
+        except requests.RequestException:
+            if attempt == 4:
+                raise
+            delay = min(16.0, 2.0 ** attempt)
+            print(f"Network request failed; retry {attempt + 1}/5 in {delay:.0f}s.", file=sys.stderr)
+            time.sleep(delay)
+            continue
+        if response.status_code == 429 or 500 <= response.status_code < 600:
+            if attempt == 4:
+                response.raise_for_status()
+            retry_after = response.headers.get("Retry-After", "")
+            try:
+                delay = min(30.0, max(1.0, float(retry_after)))
+            except (TypeError, ValueError):
+                delay = min(16.0, 2.0 ** attempt)
+            print(f"Roblox/CDN HTTP {response.status_code}; retry {attempt + 1}/5 in {delay:.0f}s.", file=sys.stderr)
+            time.sleep(delay)
+            continue
+        return response
+    raise RuntimeError("Network request failed after retries.")
+
+
 def fetch_asset(asset_id: str, key: str, version: str = "") -> tuple[bytes, str, str]:
+    if not asset_id.isdigit():
+        raise ValueError(f"Invalid Roblox asset ID: {asset_id!r}")
     url = f"{BASE_URL}/{asset_id}"
     if version:
+        if not version.isdigit():
+            raise ValueError("Asset version must contain digits only.")
         url += f"/version/{version}"
-    response = requests.get(
+    response = _request_with_retry(
         url,
         headers={"x-api-key": key, "Accept": "application/json", "Accept-Encoding": "gzip"},
         timeout=60,
@@ -31,15 +63,62 @@ def fetch_asset(asset_id: str, key: str, version: str = "") -> tuple[bytes, str,
     try:
         payload = response.json()
     except ValueError:
+        if not response.content:
+            raise RuntimeError("Roblox returned an empty asset payload.")
         return response.content, response.headers.get("Content-Type", "application/octet-stream"), "apis.roblox.com"
 
     if not isinstance(payload, dict) or not payload.get("location"):
         raise RuntimeError("Roblox returned JSON without a download location.")
     location = payload["location"]
-    delivered = requests.get(location, headers={"Accept-Encoding": "gzip"}, timeout=120)
+    delivered = _request_with_retry(location, headers={"Accept-Encoding": "gzip"}, timeout=120)
     if not delivered.ok:
-        raise RuntimeError(f"CDN HTTP {delivered.status_code}")
+        raise RuntimeError(f"CDN HTTP {delivered.status_code}: {delivered.text[:500]}")
+    if not delivered.content:
+        raise RuntimeError(f"Roblox CDN returned an empty payload for asset {asset_id}.")
     return delivered.content, delivered.headers.get("Content-Type", "application/octet-stream"), urlparse(location).netloc
+
+
+def extract_referenced_asset_ids(model_path: Path, model_bytes: bytes) -> tuple[list[str], str | None]:
+    """Collect dependency IDs from text references and decoded binary Content properties."""
+    patterns = (
+        rb"rbxassetid://([0-9]+)",
+        rb"(?:https?://)?(?:www\.)?roblox\.com/asset/\?id=([0-9]+)",
+    )
+    found = {
+        match.decode("ascii")
+        for pattern in patterns
+        for match in re.findall(pattern, model_bytes, flags=re.I)
+    }
+    warning = None
+    if model_path.suffix.lower() == ".rbxm":
+        try:
+            from rbxm_parser import BinaryRbxmParser
+            parser = BinaryRbxmParser.from_file(model_path)
+
+            def collect(value) -> None:
+                if isinstance(value, dict):
+                    for nested in value.values():
+                        collect(nested)
+                elif isinstance(value, (list, tuple)):
+                    for nested in value:
+                        collect(nested)
+                elif isinstance(value, str):
+                    matches = re.findall(
+                        r"rbxassetid://([0-9]+)|(?:https?://)?(?:www\.)?roblox\.com/asset/\?id=([0-9]+)",
+                        value, flags=re.I,
+                    )
+                    found.update(part for match in matches for part in match if part)
+
+            for obj in parser.objects:
+                if obj:
+                    collect(obj.get("properties", {}))
+        except Exception as exc:
+            warning = f"Binary RBXM dependency scan failed: {type(exc).__name__}: {exc}"
+    references = sorted(found, key=lambda value: int(value))
+    if len(references) > 250:
+        warning = (warning + "; " if warning else "") + f"Dependency list capped at 250 of {len(references)} IDs."
+        references = references[:250]
+    return references, warning
 
 
 
@@ -167,17 +246,10 @@ def main() -> int:
         "model_header_hex": model_bytes[:24].hex(),
     })
 
-    # RBXMX may reference dependencies through rbxassetid:// or legacy Content URLs.
-    # ShirtGraphic stores its actual 2D image in a URL like /asset/?id=123.
-    reference_patterns = (
-        rb"rbxassetid://([0-9]+)",
-        rb"(?:https?://)?(?:www\.)?roblox\.com/asset/\?id=([0-9]+)",
-    )
-    references = sorted({
-        match.decode("ascii")
-        for pattern in reference_patterns
-        for match in re.findall(pattern, model_bytes, flags=re.I)
-    })
+    # Text RBXMX refs and decompressed Content URIs inside binary RBXM.
+    references, dependency_scan_warning = extract_referenced_asset_ids(model_path, model_bytes)
+    if dependency_scan_warning:
+        report["dependency_scan_warning"] = dependency_scan_warning
     xml_text = model_bytes.decode("utf-8", errors="ignore")
     detected_class = next((name for name in ("ShirtGraphic", "Shirt", "Pants") if f'class="{name}"' in xml_text), "")
     if args.asset_kind == "auto":
@@ -230,28 +302,42 @@ def main() -> int:
                 "note": "Classic clothing is a 2D Roblox texture. The original image is preserved; use it on a compatible avatar/body UV mesh. No fake 3D geometry was generated."
             })
             print(f"Classic clothing texture ready: {target_image}")
-    elif args.asset_kind == "auto" and any(p.suffix.lower() == ".asset" and p.read_bytes().startswith(b"version ") for p in downloaded_files) and image_files:
-        mesh_path = next(p for p in downloaded_files if p.suffix.lower() == ".asset" and p.read_bytes().startswith(b"version "))
-        texture_path = image_files[0]
-        try:
-            subprocess.run([
-                sys.executable, "convert_roblox_mesh.py",
-                "--mesh", str(mesh_path), "--texture", str(texture_path),
-                "--out-dir", str(out_dir), "--name", f"roblox-accessory-{args.asset_id}"
-            ], check=True, timeout=180)
-            report["asset_kind"] = "3d-accessory"
-            report["blender_outputs"] = [
-                str(out_dir / f"roblox-accessory-{args.asset_id}.glb"),
-                str(out_dir / f"roblox-accessory-{args.asset_id}.obj"),
-                str(out_dir / "material.mtl"),
-                str(out_dir / f"roblox-accessory-{args.asset_id}-texture.png"),
-            ]
-            report["note"] = "Roblox FileMesh v4 or Draco-compressed v7 geometry converted to GLB and OBJ/MTL/PNG. v7 SKINNING/FACS data is not transferred, so those outputs are static. GLB was reopened and checked for geometry and embedded texture; this is not a Blender application launch test."
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as exc:
+    elif model_ext not in (".rbxm", ".rbxmx") and args.asset_kind in ("auto", "model") and any(p.suffix.lower() in (".asset", ".mesh") and p.read_bytes().startswith(b"version ") for p in downloaded_files):
+        mesh_files = [p for p in downloaded_files if p.suffix.lower() in (".asset", ".mesh") and p.read_bytes().startswith(b"version ")]
+        texture_path = image_files[0] if len(image_files) == 1 else None
+        if len(mesh_files) != 1:
             report["asset_kind"] = "3d-conversion-failed"
-            report["error"] = f"Mesh conversion failed: {exc}"
-            report["note"] = "Original Roblox mesh and texture are preserved; no Blender-ready export was produced."
-    elif model_ext in (".rbxmx", ".rbxm") and args.asset_kind == "auto":
+            report["error"] = f"Found {len(mesh_files)} FileMesh dependencies without an unambiguous model-to-mesh mapping."
+        else:
+            mesh_path = mesh_files[0]
+            try:
+                command = [
+                    sys.executable, str(Path(__file__).resolve().with_name("convert_roblox_mesh.py")),
+                    "--mesh", str(mesh_path), "--out-dir", str(out_dir),
+                    "--name", f"roblox-accessory-{args.asset_id}",
+                ]
+                if texture_path:
+                    command.extend(["--texture", str(texture_path)])
+                else:
+                    command.extend(["--color", "#B8B8B8"])
+                subprocess.run(command, check=True, timeout=240)
+                report["asset_kind"] = "3d-accessory"
+                report["blender_outputs"] = [
+                    str(out_dir / f"roblox-accessory-{args.asset_id}.glb"),
+                    str(out_dir / f"roblox-accessory-{args.asset_id}.obj"),
+                    str(out_dir / "material.mtl"),
+                ]
+                texture_output = out_dir / f"roblox-accessory-{args.asset_id}-texture.png"
+                if texture_output.exists():
+                    report["blender_outputs"].append(str(texture_output))
+                report["note"] = "Static Roblox FileMesh converted and GLB reopened for geometry validation. Texture is embedded only when exactly one unambiguous image dependency is present."
+                if len(image_files) > 1:
+                    report["texture_candidates_not_assigned"] = [str(path) for path in image_files]
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as exc:
+                report["asset_kind"] = "3d-conversion-failed"
+                report["error"] = f"Mesh conversion failed: {type(exc).__name__}: {exc}"
+                report["note"] = "Original Roblox mesh and texture files are preserved; no valid Blender export was confirmed."
+    elif model_ext in (".rbxmx", ".rbxm") and args.asset_kind in ("auto", "model"):
         try:
             model_converter = Path(__file__).resolve().with_name("convert_roblox_model.py")
             glb_path = out_dir / f"roblox-model-{args.asset_id}.glb"
@@ -259,13 +345,15 @@ def main() -> int:
                 sys.executable, str(model_converter),
                 "--input", str(model_path.resolve()),
                 "--out", str(glb_path.resolve()),
-            ], check=True, timeout=300)
+                "--dependencies-dir", str(out_dir.resolve()),
+            ], check=True, timeout=600)
             report_path = glb_path.with_suffix(".conversion-report.json")
             conversion = json.loads(report_path.read_text(encoding="utf-8")) if report_path.exists() else {}
-            report["asset_kind"] = "3d-model"
+            report["conversion_status"] = conversion.get("conversion_status", "unknown")
+            report["asset_kind"] = "3d-model-partial" if report["conversion_status"] == "partial" else "3d-model"
             report["blender_outputs"] = [str(glb_path)]
             report["model_conversion"] = conversion
-            report["note"] = "Static Roblox BaseParts converted from original RBXMX/RBXM to GLB. Geometry was reopened and checked; rigging, scripts, physics behavior and unsupported external MeshPart/Union geometry are not transferred."
+            report["note"] = "Static Roblox BaseParts and supported referenced FileMeshes converted to GLB. Check model_conversion.unsupported_geometry for omitted pieces; rigging, scripts, physics behavior and CSG Union geometry are not transferred."
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, ValueError) as exc:
             report["asset_kind"] = "3d-conversion-failed"
             report["error"] = f"Roblox model conversion failed: {exc}"
@@ -288,7 +376,7 @@ def main() -> int:
             if not target.exists(): shutil.copy2(source, target)
             blender_ready.append(str(target))
     if blender_ready: report["blender_ready_files"] = blender_ready
-    report["format_support"] = {"native_blender_formats_copied_unchanged": sorted(native_exts), "static_roblox_filemesh_v4_to_glb_obj": True, "roblox_filemesh_v7_draco_to_glb_obj_static": True, "v7_rigging_and_facs_preserved": False, "v4_skinned_meshes_supported": False, "classic_clothing_textures": True, "full_rigged_avatar_assembly": False}
+    report["format_support"] = {"native_blender_formats_copied_unchanged": sorted(native_exts), "static_roblox_filemesh_v1_v4_to_glb_obj": True, "roblox_filemesh_v7_draco_to_glb_obj_static": True, "rbxmx_static_baseparts": True, "rbxm_static_baseparts": True, "rbxm_meshpart_filemesh_dependencies": True, "rbxm_union_csg_geometry": False, "v7_rigging_and_facs_preserved": False, "classic_clothing_textures": True, "full_rigged_avatar_assembly": False}
     report_path = out_dir / f"asset-{args.asset_id}-report.json"
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(report, ensure_ascii=False, indent=2))
