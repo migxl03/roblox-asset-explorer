@@ -66,8 +66,8 @@ jobs:
         run: python -m pip install -r requirements.txt
       - name: Validate downloader scripts
         run: |
-          python -m py_compile download_asset.py download_bundle.py convert_roblox_mesh.py convert_roblox_model.py search_download_batch.py download_batch.py
-          python -m unittest discover -s tests -p 'test_download_batch.py'
+          python -m compileall -q .
+          python -m unittest discover -s tests -v
       - name: Search and download all 29 visual descriptions
         if: inputs.search_all
         env:
@@ -88,18 +88,16 @@ jobs:
           set -uo pipefail
           VERSION_ARGS=()
           if [ -n "$ASSET_VERSION" ]; then VERSION_ARGS+=(--version "$ASSET_VERSION"); fi
-          if [ -n "${ASSET_IDS//[[:space:],;]/}" ]; then
-            python download_batch.py --ids "$ASSET_IDS" --asset-kind "$ASSET_KIND" "${VERSION_ARGS[@]}"
-          elif [ -n "${BUNDLE_IDS//[[:space:]]/}" ]; then
+          if [ -n "$BUNDLE_IDS" ]; then
             mkdir -p downloads .bundle-work
             success=0; failed=0
             while IFS= read -r raw_id || [ -n "$raw_id" ]; do
               id="$(printf '%s' "$raw_id" | tr -d '[:space:]')"
               [ -z "$id" ] && continue
               if ! [[ "$id" =~ ^[0-9]+$ ]]; then echo "Invalid bundle ID: $id"; failed=$((failed+1)); continue; fi
-              work=".bundle-work/$id"; mkdir -p "$work"
+              work=".bundle-work/$id"; rm -rf "$work"; mkdir -p "$work"
               cp download_bundle.py download_asset.py convert_roblox_mesh.py requirements.txt "$work/"
-              if (cd "$work" && python download_bundle.py --bundle-id "$id" "${VERSION_ARGS[@]}"); then
+              if (cd "$work" && python download_bundle.py --bundle-id "$id" "\${VERSION_ARGS[@]}"); then
                 mkdir -p "downloads/bundle-$id"
                 cp -a "$work/downloads/." "downloads/bundle-$id/"
                 success=$((success+1))
@@ -108,14 +106,17 @@ jobs:
               fi
             done <<< "$BUNDLE_IDS"
             printf '{"successful":%s,"failed":%s}\n' "$success" "$failed" > downloads/bundle-batch-summary.json
+            if [ "$success" -eq 0 ]; then exit 1; fi
           elif [ -n "$BUNDLE_ID" ]; then
-            python download_bundle.py --bundle-id "$BUNDLE_ID" "${VERSION_ARGS[@]}"
+            python download_bundle.py --bundle-id "$BUNDLE_ID" "\${VERSION_ARGS[@]}"
           elif [[ "$SHARE_URL" =~ /bundles/([0-9]+) ]]; then
-            python download_bundle.py --bundle-id "${BASH_REMATCH[1]}" "${VERSION_ARGS[@]}"
+            python download_bundle.py --bundle-id "\${BASH_REMATCH[1]}" "\${VERSION_ARGS[@]}"
           elif [ -n "$ASSET_ID" ]; then
-            python download_asset.py --asset-id "$ASSET_ID" --asset-kind "$ASSET_KIND" "${VERSION_ARGS[@]}"
+            python download_asset.py --asset-id "$ASSET_ID" --asset-kind "$ASSET_KIND" "\${VERSION_ARGS[@]}"
           elif [ -n "$SHARE_URL" ]; then
-            python download_asset.py --share-url "$SHARE_URL" --asset-kind "$ASSET_KIND" "${VERSION_ARGS[@]}"
+            python download_asset.py --share-url "$SHARE_URL" --asset-kind "$ASSET_KIND" "\${VERSION_ARGS[@]}"
+          elif [ -n "\${ASSET_IDS//[[:space:],;]/}" ]; then
+            python download_batch.py --ids "$ASSET_IDS" --asset-kind "$ASSET_KIND" "\${VERSION_ARGS[@]}"
           else
             echo "Provide IDs, a bundle ID, or a Marketplace URL."; exit 2
           fi
