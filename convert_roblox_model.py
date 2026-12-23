@@ -45,11 +45,22 @@ def make(cls,p,cp):
   m.apply_scale(vec(cp.get("Scale"),[1,1,1]));m.apply_translation(vec(cp.get("Offset"),[0,0,0]))
  return m
 
+BRICK_RGB = {
+ 1:(242,243,243),11:(215,197,154),18:(204,142,105),26:(27,42,53),
+ 28:(124,92,70),29:(40,127,71),45:(180,210,228),106:(13,105,172),
+ 151:(120,144,130),194:(163,162,165),199:(99,95,98),208:(218,134,122),
+ 217:(124,92,70),226:(255,201,31),1001:(248,248,248),1002:(196,40,28),
+ 1007:(255,152,220),1009:(255,102,204),1013:(13,105,172),
+ 1014:(255,255,0),1022:(218,133,65)
+}
 def color(p):
  c=p.get("Color3") or p.get("Color")
  if isinstance(c,dict):
   return [c.get("r",c.get("R",.7)),c.get("g",c.get("G",.7)),c.get("b",c.get("B",.7))]
- # BrickColor numeric IDs not resolved by this converter: record and use neutral fallback.
+ try:
+  rgb=BRICK_RGB.get(int(p.get("BrickColor") or 0))
+  if rgb:return [v/255 for v in rgb]
+ except (ValueError,TypeError):pass
  return [.72,.72,.72]
 
 def xml_export(src,out):
