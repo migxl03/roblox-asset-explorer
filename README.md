@@ -72,3 +72,20 @@ Open **Actions → Download Roblox Asset → Run workflow**. Leave **Search all*
 The batch downloader removes duplicates, validates each ID, downloads each item independently into `downloads/<asset-id>/`, and writes `downloads/batch-summary.json` plus a per-item `download.log`. A failed item does not prevent the remaining IDs from being attempted. Up to 50 unique IDs are accepted per run. Leave bundle fields blank for ordinary asset IDs; bundle IDs are a separate optional input.
 
 The selected **Asset format** applies to every ID. Use `auto` for normal assets; select a classic clothing type only when the IDs are classic shirt, T-shirt, or pants assets. The workflow uploads the results as one ZIP artifact.
+
+
+## Static Roblox model conversion
+
+The model converter accepts text RBXMX and binary RBXM files. Binary RBXM is identified by its full magic header (it must not be treated as XML merely because the signature begins with `<roblox`). The downloader scans decompressed binary Content properties for `MeshId` and `TextureID` references, downloads those dependencies, and passes the dependency folder to the model converter.
+
+Supported static geometry includes BasePart blocks, balls, cylinders, wedges, SpecialMesh primitives, and FileMesh-backed MeshParts/SpecialMeshes when their original FileMesh dependencies can be resolved. Unsupported CSG/Union and Truss geometry is listed in the conversion report instead of being silently replaced by a cube. Model reports contain the geometry count, dependencies used, skipped invisible parts, unsupported geometry, and GLB reopening validation. A partial model is marked `3d-model-partial`.
+
+Binary and XML model exports are static: scripts, runtime behavior, physics, constraints, rig weights, skeletons, and animation are not transferred. The converter does not invent missing meshes or textures. GLB reopening checks file structure and geometry with trimesh; it is not a Blender application launch test.
+
+### More resilient downloads and batches
+
+- Asset downloads retry network errors, HTTP 429 and transient 5xx responses with bounded backoff and `Retry-After` support.
+- Bundle metadata downloads use the same bounded retry policy for transient Roblox service errors.
+- Multi-ID runs keep each item's original files and per-item log. The batch report distinguishes `success`, `partial`, `failed`, and `invalid`; generated paths are rebased to the final `downloads/<asset-id>/` artifact folders.
+- In the workflow, explicitly entered bundle IDs, asset IDs, and share URLs take priority over the prefilled batch IDs. This means you can use a bundle without first clearing the default ID list.
+- The test workflows compile all Python modules and run the full unit test suite. Push validation also includes smoke integration for Man/Woman R15 bundles and the XML/binary model examples `104517099` and `5057028564`.
