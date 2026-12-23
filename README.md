@@ -59,3 +59,16 @@ Important limits: this is not a universal Roblox rig/animation converter. v7 ski
 - The converter reopens each GLB with trimesh and checks geometry counts and embedded texture dimensions. This is file-level validation, not a claim that Blender itself was launched.
 
 The v7 decoder uses the DracoPy package (MIT-compatible dependency); install it through `requirements.txt`.
+
+
+## Download several Roblox assets in one run
+
+Open **Actions → Download Roblox Asset → Run workflow**. Leave **Search all** off and paste IDs into **asset_ids**, separated by commas, spaces, semicolons, or new lines, for example:
+
+```text
+123456789, 987654321, 456789123
+```
+
+The batch downloader removes duplicates, validates each ID, downloads each item independently into `downloads/<asset-id>/`, and writes `downloads/batch-summary.json` plus a per-item `download.log`. A failed item does not prevent the remaining IDs from being attempted. Up to 50 unique IDs are accepted per run. Leave bundle fields blank for ordinary asset IDs; bundle IDs are a separate optional input.
+
+The selected **Asset format** applies to every ID. Use `auto` for normal assets; select a classic clothing type only when the IDs are classic shirt, T-shirt, or pants assets. The workflow uploads the results as one ZIP artifact.
