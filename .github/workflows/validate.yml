@@ -59,12 +59,20 @@ jobs:
           result = report.get("assembled_avatar", {})
           if result.get("error"):
               raise SystemExit(f"Bundle {bundle} assembly failed: {result['error']}")
-          if result.get("part_count") != 6 or not result.get("combined_glb_reopened_and_validated"):
-              raise SystemExit(f"Bundle {bundle} did not produce a validated 6-part avatar: {result}")
+          expected = {
+              "Head", "UpperTorso", "LowerTorso",
+              "LeftUpperArm", "LeftLowerArm", "LeftHand",
+              "RightUpperArm", "RightLowerArm", "RightHand",
+              "LeftUpperLeg", "LeftLowerLeg", "LeftFoot",
+              "RightUpperLeg", "RightLowerLeg", "RightFoot",
+          }
+          actual = {part["name"] for part in result.get("parts", [])}
+          if result.get("part_count") != 15 or actual != expected or not result.get("combined_glb_reopened_and_validated"):
+              raise SystemExit(f"Bundle {bundle} did not produce all 15 validated R15 parts. Missing={sorted(expected-actual)} Extra={sorted(actual-expected)} Report={result}")
           combined = pathlib.Path(f"integration/bundle-{bundle}") / result["combined_glb"]
           if not combined.exists():
               raise SystemExit(f"Missing combined GLB: {combined}")
-          print(f"Bundle {bundle}: validated {result['part_count']} aligned body parts -> {combined}")
+          print(f"Bundle {bundle}: validated all {result['part_count']} aligned R15 body parts -> {combined}")
           PY
           done
       - name: Upload assembled avatar integration artifacts
