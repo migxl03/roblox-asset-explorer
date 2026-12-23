@@ -61,7 +61,7 @@ jobs:
               raise SystemExit(f"Bundle {bundle} assembly failed: {result['error']}")
           if result.get("part_count") != 6 or not result.get("combined_glb_reopened_and_validated"):
               raise SystemExit(f"Bundle {bundle} did not produce a validated 6-part avatar: {result}")
-          combined = pathlib.Path(f".integration/bundle-{bundle}/downloads") / pathlib.Path(result["combined_glb"]).name
+          combined = pathlib.Path(f".integration/bundle-{bundle}") / result["combined_glb"]
           if not combined.exists():
               raise SystemExit(f"Missing combined GLB: {combined}")
           print(f"Bundle {bundle}: validated {result['part_count']} aligned body parts -> {combined}")
