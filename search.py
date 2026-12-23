@@ -6,12 +6,40 @@ import argparse
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 import requests
 
 API_URL = "https://apis.roblox.com/toolbox-service/v2/assets:search"
 CATEGORIES = ("Audio", "Place", "Model", "Decal", "Plugin", "MeshPart", "Video", "FontFamily")
+
+
+def post_with_retry(url: str, *, headers: dict, json_payload: dict, timeout: int = 45, retries: int = 5):
+    """Retry transient Creator Store API failures with bounded exponential backoff."""
+    last_response = None
+    for attempt in range(retries):
+        try:
+            response = requests.post(url, headers=headers, json=json_payload, timeout=timeout)
+        except requests.RequestException:
+            if attempt == retries - 1:
+                raise
+            time.sleep(min(16.0, 2.0 ** attempt))
+            continue
+        last_response = response
+        if response.status_code == 429 or 500 <= response.status_code < 600:
+            if attempt == retries - 1:
+                return response
+            retry_after = response.headers.get("Retry-After", "")
+            try:
+                delay = min(30.0, max(1.0, float(retry_after)))
+            except (TypeError, ValueError):
+                delay = min(16.0, 2.0 ** attempt)
+            print(f"Roblox Creator Store HTTP {response.status_code}; retry {attempt + 1}/{retries} in {delay:.0f}s.", file=sys.stderr)
+            time.sleep(delay)
+            continue
+        return response
+    return last_response
 
 
 def main() -> int:
@@ -45,15 +73,15 @@ def main() -> int:
         payload["pageToken"] = args.page_token
 
     try:
-        response = requests.post(
+        response = post_with_retry(
             API_URL,
             headers={"x-api-key": key, "Content-Type": "application/json", "Accept": "application/json"},
-            json=payload,
+            json_payload=payload,
             timeout=45,
         )
         if not response.ok:
-            # API key is never printed; only the response body is shown.
-            print(f"Roblox API error HTTP {response.status_code}: {response.text[:2000]}", file=sys.stderr)
+            # Do not echo response bodies: they may contain user or credential-adjacent data.
+            print(f"Roblox API error HTTP {response.status_code}.", file=sys.stderr)
             return 1
         data = response.json()
     except requests.RequestException as exc:
