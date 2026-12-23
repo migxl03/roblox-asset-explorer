@@ -256,7 +256,7 @@ def _add_color(mesh: trimesh.Trimesh, rgba: tuple[int, int, int, int]) -> None:
 
 
 def convert_model(source: Path, output: Path, dependency_dir: Path) -> dict[str, Any]:
-    header = source.read_bytes()[:64].lstrip()
+    header = source.read_bytes()[:64].lstrip(b"\\xef\\xbb\\xbf \\t\\r\\n")
     # Binary RBXM intentionally starts with b"<roblox!\x89..." too; testing
     # only for a leading '<' (or '<roblox') misclassifies every binary model.
     is_xml = header.startswith(b"<?xml") or (header.startswith(b"<roblox") and not header.startswith(b"<roblox!"))
