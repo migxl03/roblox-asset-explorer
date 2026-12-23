@@ -7,9 +7,11 @@ on:
       - "download_asset.py"
       - "convert_roblox_mesh.py"
       - "convert_roblox_model.py"
+      - "download_bundle.py"
       - "tests/test_download_batch.py"
       - "tests/test_roblox_model_converter.py"
       - "tests/test_download_asset_dependencies.py"
+      - "tests/test_bundle_api_retry.py"
       - ".github/workflows/test-download-batch.yml"
   pull_request:
     paths:
