@@ -62,10 +62,13 @@ def parse_rbxm_part(path: Path) -> dict:
     """Read the MeshPart's local attachments and color from a Roblox binary model."""
     from rbxm_parser import BinaryRbxmParser
     parser = BinaryRbxmParser.from_file(path)
-    meshparts = [obj for obj in parser.objects if obj and obj.get("class_name") == "MeshPart"]
+    part_classes = ("MeshPart", "Part", "UnionOperation", "WedgePart", "CornerWedgePart", "TrussPart")
+    meshparts = [obj for obj in parser.objects if obj and obj.get("class_name") in part_classes]
     if not meshparts:
-        raise RuntimeError(f"No MeshPart instance found in {path.name}")
-    meshpart = meshparts[0]
+        classes = sorted({obj.get("class_name") for obj in parser.objects if obj})
+        raise RuntimeError(f"No BasePart instance found in {path.name}; classes={classes}")
+    # Prefer MeshPart, then an ordinary Part that carries a SpecialMesh.
+    meshpart = sorted(meshparts, key=lambda obj: (0 if obj.get("class_name") == "MeshPart" else 1))[0]
     props = meshpart.get("properties", {})
     attachments = {}
     for obj in parser.objects:
@@ -303,9 +306,10 @@ def main() -> int:
             texture=images[min(index,len(images)-1)] if images else None
             name=f"roblox-bundle-{a.bundle_id}-item-{row['id']}-mesh-{mesh['asset_id']}"
             try:
-                command=[sys.executable,"convert_roblox_mesh.py","--mesh",mesh["file"],"--out-dir",str(out),"--name",name]
+                converter_path = Path(__file__).resolve().with_name("convert_roblox_mesh.py")
+                command=[sys.executable,str(converter_path),"--mesh",str(Path(mesh["file"]).resolve()),"--out-dir",str(out.resolve()),"--name",name]
                 if texture:
-                    command.extend(["--texture",texture["file"]])
+                    command.extend(["--texture",str(Path(texture["file"]).resolve())])
                 else:
                     # Body-part MeshParts often use Roblox body colors rather than an image map.
                     command.extend(["--color","#B8B8B8"])
