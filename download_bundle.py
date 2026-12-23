@@ -210,11 +210,16 @@ def assemble_avatar_from_bundle(bundle_id: str, details: dict, report: dict, out
             "attachment_alignment": alignment.get(role),
             "file": str(part_path),
         })
-    if len(scene.geometry) < 6:
-        missing = sorted(set(role_tokens) - set(parts))
-        # The head or a limb is never silently fabricated.
-        if missing:
-            raise RuntimeError(f"Avatar is missing body parts: {', '.join(missing)}")
+    missing_parts = sorted(set(role_tokens) - set(parts))
+    missing_transforms = sorted(set(parts) - set(transforms))
+    if missing_parts:
+        raise RuntimeError(f"Avatar is missing body parts: {', '.join(missing_parts)}")
+    if missing_transforms or len(scene.geometry) != 6:
+        raise RuntimeError(
+            "Avatar assembly is incomplete; no GLB was accepted. "
+            f"Missing attachment transforms: {missing_transforms}; "
+            f"exported parts: {len(scene.geometry)}."
+        )
     combined_path = assembled / f"avatar-{bundle_id}.glb"
     scene.export(combined_path, file_type="glb")
     reopened = trimesh.load(combined_path, force="scene")
