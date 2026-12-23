@@ -9,11 +9,13 @@ on:
       - "convert_roblox_model.py"
       - "download_bundle.py"
       - "search_download_batch.py"
+      - "search.py"
       - "tests/test_download_batch.py"
       - "tests/test_roblox_model_converter.py"
       - "tests/test_download_asset_dependencies.py"
       - "tests/test_bundle_api_retry.py"
       - "tests/test_search_download_batch.py"
+      - "tests/test_creator_store_api_retry.py"
       - ".github/workflows/test-download-batch.yml"
   pull_request:
     paths:
