@@ -94,3 +94,10 @@ Binary and XML model exports are static: scripts, runtime behavior, physics, con
 ### Blender smoke validation
 
 On pushes to `main`, the validation workflow downloads the real XML model `104517099` and binary model `5057028564`, verifies their GLB geometry with trimesh, then imports both files into Blender in background mode using `validate_blender_glb.py`. The Blender smoke test checks that Blender creates mesh objects with non-empty polygons and finite vertex coordinates. This integration test covers those two fixtures; other user-supplied assets still receive the converter's file-level validation unless separately run through Blender.
+
+
+### Additional input handling
+
+- Asset signature detection distinguishes binary RBXM from XML and recognizes UTF-8 BOM-prefixed RBXMX files.
+- WebP image dependencies are identified and passed through the model texture pipeline when they are explicitly referenced. Classic clothing images are normalized to PNG for broader Blender compatibility.
+- Mesh conversion rejects invalid or non-finite vertices, invalid UV arrays, and face indices outside the vertex array before exporting.
