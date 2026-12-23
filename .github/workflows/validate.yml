@@ -36,6 +36,7 @@ jobs:
 
   avatar-integration:
     needs: validate
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -82,4 +83,52 @@ jobs:
           name: assembled-man-woman-avatars
           path: integration/
           if-no-files-found: error
+          retention-days: 7
+
+
+  model-integration:
+    needs: validate
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install converter dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Convert known XML and binary Roblox models
+        env:
+          ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
+        run: |
+          set -euo pipefail
+          python download_batch.py --ids "5057028564,104517099" --asset-kind auto
+      - name: Verify both model exports
+        run: |
+          python - <<'PY'
+          import json, pathlib
+          expected = ["5057028564", "104517099"]
+          for asset_id in expected:
+              folder = pathlib.Path("downloads") / asset_id
+              report_path = folder / f"asset-{asset_id}-report.json"
+              if not report_path.is_file():
+                  raise SystemExit(f"Asset {asset_id}: missing report")
+              report = json.loads(report_path.read_text(encoding="utf-8"))
+              conversion = report.get("model_conversion") or {}
+              output = report.get("blender_outputs") or []
+              if report.get("asset_kind") not in {"3d-model", "3d-model-partial"}:
+                  raise SystemExit(f"Asset {asset_id}: no model export; status={report.get('asset_kind')} error={report.get('error')}")
+              if not conversion.get("glb_reopened_and_validated") or not conversion.get("geometry_count", 0):
+                  raise SystemExit(f"Asset {asset_id}: exported GLB failed geometry validation: {conversion}")
+              if not any(pathlib.Path(p).is_file() for p in output):
+                  raise SystemExit(f"Asset {asset_id}: GLB path missing: {output}")
+              print(f"Asset {asset_id}: {conversion['geometry_count']} geometries, {conversion.get('unsupported_geometry_count', 0)} unsupported entries, {report.get('conversion_status')} export.")
+          PY
+      - name: Upload real-model integration artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-roblox-model-integration
+          path: downloads/
+          if-no-files-found: warn
           retention-days: 7
