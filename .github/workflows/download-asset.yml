@@ -19,7 +19,12 @@ on:
         default: ""
         type: string
       bundle_id:
-        description: "Roblox bundle ID (optional; use this for avatar bundles)"
+        description: "One Roblox bundle ID (optional)"
+        required: false
+        default: ""
+        type: string
+      bundle_ids:
+        description: "Multiple Roblox bundle IDs, one per line (e.g. 238 and 239)"
         required: false
         default: ""
         type: string
@@ -76,6 +81,7 @@ jobs:
           ASSET_KIND: ${{ inputs.asset_kind }}
           ASSET_VERSION: ${{ inputs.version }}
           BUNDLE_ID: ${{ inputs.bundle_id }}
+          BUNDLE_IDS: ${{ inputs.bundle_ids }}
         run: |
           set -uo pipefail
           VERSION_ARGS=()
@@ -96,6 +102,24 @@ jobs:
               fi
             done <<< "$ASSET_IDS"
             printf '{"successful":%s,"failed":%s}\n' "$success" "$failed" > downloads/batch-summary.json
+          elif [ -n "${BUNDLE_IDS//[[:space:]]/}" ]; then
+            mkdir -p downloads .bundle-work
+            success=0; failed=0
+            while IFS= read -r raw_id || [ -n "$raw_id" ]; do
+              id="$(printf '%s' "$raw_id" | tr -d '[:space:]')"
+              [ -z "$id" ] && continue
+              if ! [[ "$id" =~ ^[0-9]+$ ]]; then echo "Invalid bundle ID: $id"; failed=$((failed+1)); continue; fi
+              work=".bundle-work/$id"; mkdir -p "$work"
+              cp download_bundle.py download_asset.py convert_roblox_mesh.py requirements.txt "$work/"
+              if (cd "$work" && python download_bundle.py --bundle-id "$id" "${VERSION_ARGS[@]}"); then
+                mkdir -p "downloads/bundle-$id"
+                cp -a "$work/downloads/." "downloads/bundle-$id/"
+                success=$((success+1))
+              else
+                echo "Bundle $id failed"; failed=$((failed+1))
+              fi
+            done <<< "$BUNDLE_IDS"
+            printf '{"successful":%s,"failed":%s}\n' "$success" "$failed" > downloads/bundle-batch-summary.json
           elif [ -n "$BUNDLE_ID" ]; then
             python download_bundle.py --bundle-id "$BUNDLE_ID" "${VERSION_ARGS[@]}"
           elif [[ "$SHARE_URL" =~ /bundles/([0-9]+) ]]; then
