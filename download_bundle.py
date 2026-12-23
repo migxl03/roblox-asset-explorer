@@ -18,8 +18,18 @@ def bundle_details(bundle_id: str) -> dict:
     return data
 
 def refs_in(data: bytes) -> list[str]:
-    pats=(rb"rbxassetid://([0-9]+)",rb"(?:https?://)?(?:www\.)?roblox\.com/asset/\?id=([0-9]+)")
-    return sorted({m.decode("ascii") for p in pats for m in re.findall(p,data,flags=re.I)})
+    pats=(rb"rbxassetid://([0-9]+)",rb"(?:https?://)?(?:www\\.)?roblox\\.com/asset/\\?id=([0-9]+)")
+    refs={m.decode("ascii") for p in pats for m in re.findall(p,data,flags=re.I)}
+    # Roblox body-part MeshParts store their geometry reference in the binary
+    # CSGPHS/PBLOCK payload, not as a visible rbxassetid:// URL. The first
+    # standalone numeric string after CSGPHS is the MeshId asset reference.
+    marker=data.find(b"CSGPHS")
+    if marker >= 0:
+        block=data[marker:marker+2048]
+        candidates=re.findall(rb"(?<![0-9])([0-9]{8,13})(?![0-9])",block)
+        if candidates:
+            refs.add(candidates[0].decode("ascii"))
+    return sorted(refs)
 
 def main() -> int:
     p=argparse.ArgumentParser()
