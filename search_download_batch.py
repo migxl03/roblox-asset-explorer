@@ -64,12 +64,41 @@ def catalog_items(payload):
             if isinstance(payload.get(key),list): return payload[key]
     return []
 
+def get_with_retry(session, url, *, params, timeout=35, retries=5):
+    """Retry transient catalog search failures while respecting Retry-After."""
+    last_response = None
+    for attempt in range(retries):
+        try:
+            response = session.get(url, params=params, timeout=timeout)
+        except requests.RequestException:
+            if attempt == retries - 1:
+                raise
+            delay = min(16.0, 2.0 ** attempt)
+            print(f"  Catalog network error; retry {attempt + 1}/{retries} in {delay:.0f}s", flush=True)
+            time.sleep(delay)
+            continue
+        last_response = response
+        if response.status_code == 429 or 500 <= response.status_code < 600:
+            if attempt == retries - 1:
+                return response
+            retry_after = response.headers.get("Retry-After", "")
+            try:
+                delay = min(30.0, max(1.0, float(retry_after)))
+            except (TypeError, ValueError):
+                delay = min(16.0, 2.0 ** attempt)
+            print(f"  Catalog HTTP {response.status_code}; retry {attempt + 1}/{retries} in {delay:.0f}s", flush=True)
+            time.sleep(delay)
+            continue
+        return response
+    return last_response
+
+
 def search_candidates(session, query, asset_types):
     found={}
     for phrase in query["phrases"]:
         params={"keyword":phrase,"limit":30,"sortType":"Relevance","assetTypeIds":asset_types}
         try:
-            r=session.get(V2_URL,params=params,timeout=35)
+            r=get_with_retry(session,V2_URL,params=params,timeout=35)
             if r.ok:
                 for item in catalog_items(r.json()):
                     if not isinstance(item,dict) or str(item.get("itemType","Asset")).lower() not in ("asset","1"):
@@ -88,7 +117,7 @@ def search_candidates(session, query, asset_types):
     if not found:
         for subcategory in (20,54,9,21,22,25,26):
             try:
-                r=session.get(V1_URL,params={"Category":11,"Subcategory":subcategory,"Keyword":query["description"],"Limit":30,"SortType":0,"SortAggregation":5},timeout=35)
+                r=get_with_retry(session,V1_URL,params={"Category":11,"Subcategory":subcategory,"Keyword":query["description"],"Limit":30,"SortType":0,"SortAggregation":5},timeout=35)
                 if r.ok:
                     for item in catalog_items(r.json()):
                         aid=item.get("id") if isinstance(item,dict) else None
@@ -131,10 +160,10 @@ def main():
             temp=work/f"{n:02d}-{aid}"
             if temp.exists(): shutil.rmtree(temp)
             temp.mkdir(parents=True,exist_ok=True)
-            for f in ("download_asset.py","convert_roblox_mesh.py","requirements.txt"):
+            for f in ("download_asset.py","convert_roblox_mesh.py","convert_roblox_model.py","requirements.txt"):
                 shutil.copy2(f,temp/f)
             try:
-                result=subprocess.run([sys.executable,"download_asset.py","--asset-id",aid,"--asset-kind","auto"],cwd=temp,capture_output=True,text=True,timeout=210)
+                result=subprocess.run([sys.executable,"download_asset.py","--asset-id",aid,"--asset-kind","auto"],cwd=temp,capture_output=True,text=True,timeout=420)
                 src=temp/"downloads"
                 report_path=src/f"asset-{aid}-report.json"
                 report=json.loads(report_path.read_text(encoding="utf-8")) if report_path.exists() else {}
