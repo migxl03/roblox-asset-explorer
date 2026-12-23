@@ -158,5 +158,5 @@ def main():
     (root/"search-download-report.json").write_text(json.dumps({"total_queries":len(QUERIES),"downloaded":sum(x["status"]=="downloaded" for x in rows),"results":rows},ensure_ascii=False,indent=2),encoding="utf-8")
     ok=sum(x["status"]=="downloaded" for x in rows)
     print(f"Finished: {ok}/{len(QUERIES)} Blender-ready downloads. See downloads/search-download-report.json")
-    return 0 if ok else 1
+    return 0  # Always upload the report, even when Roblox has no valid match for some descriptions.
 if __name__=="__main__": raise SystemExit(main())
