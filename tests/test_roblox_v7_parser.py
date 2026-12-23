@@ -85,5 +85,35 @@ class RobloxLegacyMeshTests(unittest.TestCase):
         self.assertEqual(len(pos),4)
 
 
+    def test_rejects_non_finite_vertex_positions(self):
+        payload = (
+            "version 1.00\n1\n"
+            "[nan,0,0][0,0,1][0,0,0]"
+            "[0,2,0][0,0,1][1,0,0]"
+            "[0,0,2][0,0,1][0,1,0]\n"
+        ).encode("ascii")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "nan.mesh"
+            path.write_bytes(payload)
+            with self.assertRaisesRegex(ValueError, "NaN or infinite"):
+                convert_roblox_mesh.parse_mesh(path)
+
+    def test_rejects_face_index_outside_vertices(self):
+        header = struct.pack("<HBBHHII",16,36,12,4,4,4,2)
+        verts = b"".join([
+            struct.pack("<8f", *v) + bytes([127,127,0,254])
+            for v in [(0,0,0,0,0,1,0,0),(1,0,0,0,0,1,1,0),(1,1,0,0,0,1,1,1),(0,1,0,0,0,1,0,1)]
+        ])
+        faces = struct.pack("<6I",0,1,4,0,2,3)
+        lods = struct.pack("<4I",0,2,2,2)
+        payload = b"version 3.01\n" + header + verts + faces + lods
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "bad-index.mesh"
+            path.write_bytes(payload)
+            with self.assertRaisesRegex(ValueError, "face indices"):
+                convert_roblox_mesh.parse_mesh(path)
+
+
+
 if __name__ == "__main__":
     unittest.main()
