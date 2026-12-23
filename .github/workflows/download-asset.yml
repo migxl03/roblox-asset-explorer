@@ -9,9 +9,9 @@ on:
         default: false
         type: boolean
       asset_ids:
-        description: "Paste IDs separated by commas, spaces or new lines. Example: 123, 456, 789"
+        description: "IDs preloaded below; edit or paste comma-separated IDs"
         required: false
-        default: ""
+        default: "1389688960, 1389696322, 89989996917798, 5057028564, 104517099, 9881067261"
         type: string
       asset_id:
         description: "Roblox asset ID (leave blank when using a share URL)"
@@ -65,7 +65,8 @@ jobs:
       - name: Install dependencies
         run: python -m pip install -r requirements.txt
       - name: Validate downloader scripts
-        run: python -m py_compile download_asset.py download_bundle.py convert_roblox_mesh.py search_download_batch.py download_batch.py
+        run: |
+          python -m py_compile download_asset.py download_bundle.py convert_roblox_mesh.py search_download_batch.py download_batch.py
           python -m unittest discover -s tests -p 'test_download_batch.py'
       - name: Search and download all 29 visual descriptions
         if: inputs.search_all
