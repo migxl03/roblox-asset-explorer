@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import requests
+from PIL import Image
 
 BASE_URL = "https://apis.roblox.com/asset-delivery-api/v1/assetId"
 
@@ -169,30 +170,37 @@ def resolve_share_url(share_url: str) -> str:
 
 
 def detect_extension(data: bytes, content_type: str) -> str:
-    """Identify common Roblox payloads and Blender interchange formats by signature."""
-    head=data[:4096].lstrip()
-    if data.startswith(b"\x89PNG\r\n\x1a\n") or "image/png" in content_type: return ".png"
-    if data.startswith(b"\xff\xd8\xff") or "image/jpeg" in content_type: return ".jpg"
-    if data.startswith((b"GIF87a",b"GIF89a")): return ".gif"
+    """Identify Roblox payloads from signatures first, then conservative text/type hints."""
+    content_type = (content_type or "").split(";", 1)[0].strip().lower()
+    if data.startswith(b"\x89PNG\r\n\x1a\n") or content_type == "image/png": return ".png"
+    if data.startswith(b"\xff\xd8\xff") or content_type in ("image/jpeg", "image/jpg"): return ".jpg"
+    if data.startswith((b"GIF87a", b"GIF89a")) or content_type == "image/gif": return ".gif"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP": return ".webp"
+    if content_type == "image/webp": return ".webp"
     if data.startswith(b"PK\x03\x04"): return ".zip"
     if data.startswith(b"\x1f\x8b"): return ".gz"
+    # Binary RBXM begins with '<roblox!' and must be checked before XML.
     if data.startswith(b"<roblox!"): return ".rbxm"
-    if head.startswith((b"<?xml",b"<roblox")): return ".rbxmx"
     if data.startswith(b"glTF"): return ".glb"
     if data.startswith(b"Kaydara FBX Binary"): return ".fbx"
     if data.startswith(b"BLENDER"): return ".blend"
+    head = data[:4096].lstrip()
     if head.startswith(b"ply\n") or head.startswith(b"ply\r\n"): return ".ply"
     if head.startswith(b"#usda"): return ".usda"
     if head.startswith(b"#USD"): return ".usd"
     if head.startswith(b"solid ") and b"facet" in head: return ".stl"
-    if len(data)>=84:
+    if len(data) >= 84:
         try:
-            if 84+int.from_bytes(data[80:84],"little")*50==len(data): return ".stl"
-        except Exception: pass
-    if b"COLLADA" in head[:2048] and head.startswith(b"<?xml"): return ".dae"
-    if head.startswith(b"{") and b'"asset"' in head[:2048]: return ".gltf"
-    lines=head.splitlines()
-    if any(x.startswith(b"v ") for x in lines) and any(x.startswith(b"f ") for x in lines): return ".obj"
+            if 84 + int.from_bytes(data[80:84], "little") * 50 == len(data): return ".stl"
+        except (ValueError, OverflowError):
+            pass
+    text_head = data[:4096].decode("utf-8-sig", errors="ignore").lstrip()
+    if text_head.startswith("<?xml") or text_head.startswith("<roblox"):
+        return ".rbxmx"
+    if text_head.startswith("{") and '"asset"' in text_head[:2048]: return ".gltf"
+    if "COLLADA" in text_head[:2048] and text_head.startswith("<?xml"): return ".dae"
+    lines = head.splitlines()
+    if any(line.startswith(b"v ") for line in lines) and any(line.startswith(b"f ") for line in lines): return ".obj"
     if data.startswith(b"\x00\x00\x00\x00"): return ".mesh"
     return ".asset"
 
@@ -284,16 +292,17 @@ def main() -> int:
 
     # Classic clothing is a 2D image asset, not a 3D mesh. Preserve every
     # downloaded source file and expose the referenced image under a clear name.
-    image_files = [p for p in downloaded_files if p.suffix.lower() in (".png", ".jpg", ".jpeg")]
+    image_files = [p for p in downloaded_files if p.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")]
     if args.asset_kind in ("classic-shirt", "classic-tshirt", "classic-pants"):
         if not image_files:
             print("Classic clothing was requested, but Roblox delivered no PNG/JPG image in the asset or its references.", file=sys.stderr)
             report["error"] = "No clothing image found in downloaded asset payloads."
         else:
             source_image = image_files[0]
-            target_image = out_dir / f"classic-clothing-{args.asset_id}{source_image.suffix.lower()}"
+            target_image = out_dir / f"classic-clothing-{args.asset_id}.png"
             if source_image.resolve() != target_image.resolve():
-                shutil.copyfile(source_image, target_image)
+                with Image.open(source_image) as opened:
+                    opened.convert("RGBA").save(target_image, format="PNG")
             report.update({
                 "asset_kind": args.asset_kind,
                 "clothing_image": str(target_image),
