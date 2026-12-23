@@ -167,118 +167,198 @@ def make_mesh_from_file(mesh_path: Path, texture_path: Path | None, color, mesh_
     )
 
 
+def _asset_ref_id(value) -> str:
+    if isinstance(value, dict):
+        value = value.get("uri") or value.get("url") or value.get("value") or ""
+    match = re.search(r"(\d{5,})", str(value or ""))
+    return match.group(1) if match else ""
+
+
+def parse_r15_meshparts(path: Path) -> list[dict]:
+    """Extract every named R15 MeshPart, its own geometry/texture IDs and local attachments."""
+    from rbxm_parser import BinaryRbxmParser
+    parser = BinaryRbxmParser.from_file(path)
+    result = []
+    for obj in parser.objects:
+        if not obj or obj.get("class_name") != "MeshPart":
+            continue
+        props = obj.get("properties", {})
+        name = str(props.get("Name") or "").strip()
+        if not name:
+            continue
+        attachments = {}
+        for child in obj.get("children", []):
+            if not child or child.get("class_name") != "Attachment":
+                continue
+            ap = child.get("properties", {})
+            aname = ap.get("Name")
+            frame = cframe_matrix(ap.get("CFrame"))
+            if aname and frame is not None:
+                attachments[str(aname)] = frame
+        color = props.get("Color3")
+        if isinstance(color, dict) and all(k in color for k in ("r", "g", "b")):
+            color = [float(color["r"]), float(color["g"]), float(color["b"]), 1.0]
+        else:
+            color = [0.78, 0.72, 0.64, 1.0]
+        result.append({
+            "name": name,
+            "mesh_id": _asset_ref_id(props.get("MeshId")),
+            "texture_id": _asset_ref_id(props.get("TextureID")),
+            "cframe": cframe_matrix(props.get("CFrame")),
+            "size": _vector3(props.get("Size"), [1.0, 1.0, 1.0]),
+            "color": color,
+            "attachments": attachments,
+            "referent": obj.get("referent"),
+        })
+    return result
+
+
+R15_PART_NAMES = {
+    "Head",
+    "UpperTorso", "LowerTorso",
+    "LeftUpperArm", "LeftLowerArm", "LeftHand",
+    "RightUpperArm", "RightLowerArm", "RightHand",
+    "LeftUpperLeg", "LeftLowerLeg", "LeftFoot",
+    "RightUpperLeg", "RightLowerLeg", "RightFoot",
+}
+
+
 def assemble_avatar_from_bundle(bundle_id: str, details: dict, report: dict, out_dir: Path) -> dict:
-    """Align R15 body pieces by their paired Roblox RigAttachments and export combined GLB."""
-    from download_asset import detect_extension
-    role_tokens = {
-        "torso": ("torso",),
-        "head": ("face - head",),
-        "right_arm": ("right arm",),
-        "left_arm": ("left arm",),
-        "right_leg": ("right leg",),
-        "left_leg": ("left leg",),
-    }
-    wanted_attachments = {
-        "head": "NeckRigAttachment",
-        "right_arm": "RightShoulderRigAttachment",
-        "left_arm": "LeftShoulderRigAttachment",
-        "right_leg": "RightHipRigAttachment",
-        "left_leg": "LeftHipRigAttachment",
-    }
-    bundle_root = out_dir
+    """Export all 15 original R15 MeshParts found inside the bundled body-part RBXMs."""
     item_reports = {str(x.get("id")): x for x in report.get("items", [])}
+    downloaded = {str(x.get("asset_id")): Path(x["file"]) for x in report.get("downloads", []) if x.get("file")}
     parts = {}
+    source_assets = []
     for item in details.get("items", []):
         if item.get("type") != "Asset" or not str(item.get("id", "")).isdigit():
             continue
-        name = str(item.get("name", "")).lower()
-        role = next((key for key, tokens in role_tokens.items() if any(token in name for token in tokens)), None)
-        if not role or role in parts:
-            continue
         item_id = str(item["id"])
-        root_path = bundle_root / f"asset-{item_id}.rbxm"
-        row = item_reports.get(item_id, {})
+        root_path = out_dir / f"asset-{item_id}.rbxm"
         if not root_path.exists():
             continue
-        deps = [d for d in row.get("dependencies", []) if d.get("file") and Path(d["file"]).exists()]
-        mesh_candidates = [Path(d["file"]) for d in deps if Path(d["file"]).suffix.lower() in (".asset", ".mesh") and Path(d["file"]).read_bytes().startswith(b"version ")]
-        image_candidates = [Path(d["file"]) for d in deps if Path(d["file"]).suffix.lower() in (".png", ".jpg", ".jpeg")]
-        if not mesh_candidates:
+        parsed = parse_r15_meshparts(root_path)
+        if not parsed:
             continue
-        metadata = parse_rbxm_part(root_path)
-        mesh_path = mesh_candidates[0]
-        texture_path = image_candidates[0] if image_candidates else None
-        mesh = make_mesh_from_file(mesh_path, texture_path, metadata["color"], metadata.get("mesh_scale"), metadata.get("mesh_offset"))
-        parts[role] = {
-            "mesh": mesh,
-            "metadata": metadata,
-            "mesh_path": str(mesh_path),
-            "texture_path": str(texture_path) if texture_path else None,
-            "item_id": item_id,
+        source_assets.append({"asset_id": item_id, "name": item.get("name"), "meshparts_found": len(parsed)})
+        row = item_reports.get(item_id, {})
+        dependency_paths = {
+            str(dep.get("asset_id")): Path(dep["file"])
+            for dep in row.get("dependencies", [])
+            if dep.get("file") and Path(dep["file"]).exists()
         }
+        for metadata in parsed:
+            name = metadata["name"]
+            if name not in R15_PART_NAMES:
+                continue
+            if name in parts:
+                raise RuntimeError(f"Duplicate R15 body part named {name} in bundle {bundle_id}.")
+            mesh_id = metadata["mesh_id"]
+            mesh_path = dependency_paths.get(mesh_id) or downloaded.get(mesh_id)
+            if not mesh_path or not mesh_path.exists():
+                raise RuntimeError(
+                    f"Missing original mesh dependency for {name}: MeshId={mesh_id or '(not parsed)'} "
+                    f"from source asset {item_id}."
+                )
+            if not mesh_path.read_bytes().startswith(b"version "):
+                raise RuntimeError(f"Mesh dependency for {name} is not a supported Roblox FileMesh: {mesh_path.name}")
+            texture_id = metadata["texture_id"]
+            texture_path = dependency_paths.get(texture_id) or downloaded.get(texture_id)
+            if texture_path and texture_path.suffix.lower() not in (".png", ".jpg", ".jpeg"):
+                texture_path = None
+            if texture_id and texture_path is None:
+                raise RuntimeError(f"Missing original texture dependency for {name}: TextureID={texture_id}.")
+            mesh = make_mesh_from_file(
+                mesh_path, texture_path, metadata["color"],
+                mesh_scale=[1.0, 1.0, 1.0], mesh_offset=[0.0, 0.0, 0.0],
+            )
+            parts[name] = {
+                "mesh": mesh,
+                "metadata": metadata,
+                "mesh_path": str(mesh_path),
+                "texture_path": str(texture_path) if texture_path else None,
+                "source_asset_id": item_id,
+            }
 
-    if "torso" not in parts:
-        raise RuntimeError("Could not find a convertible torso MeshPart in this bundle.")
-    torso = parts["torso"]
-    torso_attachments = torso["metadata"]["attachments"]
-    # The torso is the character coordinate origin. Every other body piece is
-    # positioned by making its matching RigAttachment coincide with the torso.
-    transforms = {"torso": np.eye(4, dtype=np.float64)}
-    alignment = {"torso": "origin"}
-    for role, attachment_name in wanted_attachments.items():
-        if role not in parts:
-            continue
-        target_attachment = parts[role]["metadata"]["attachments"].get(attachment_name)
-        torso_attachment = torso_attachments.get(attachment_name)
-        if torso_attachment is None or target_attachment is None:
-            alignment[role] = f"missing attachment: {attachment_name}"
-            continue
-        transforms[role] = torso_attachment @ np.linalg.inv(target_attachment)
-        alignment[role] = f"aligned using {attachment_name}"
+    missing = sorted(R15_PART_NAMES - set(parts))
+    if missing:
+        inventory = {k: v for k, v in sorted({x["name"]: x["meshparts_found"] for x in source_assets}.items())}
+        raise RuntimeError(
+            f"R15 avatar incomplete: found {len(parts)}/15 named MeshParts; missing={missing}; "
+            f"source inventory={source_assets}; per-source counts={inventory}. "
+            "No incomplete avatar GLB was exported."
+        )
+
+    # Use UpperTorso as the origin and propagate transforms through paired
+    # Roblox RigAttachments. A matching attachment must exist on exactly two parts.
+    transforms = {"UpperTorso": np.eye(4, dtype=np.float64)}
+    alignment = {"UpperTorso": "root"}
+    attachment_owners = {}
+    for part_name, part in parts.items():
+        for attachment_name, local_frame in part["metadata"]["attachments"].items():
+            attachment_owners.setdefault(attachment_name, []).append((part_name, local_frame))
+    paired = {
+        name: entries for name, entries in attachment_owners.items()
+        if len(entries) == 2
+    }
+    changed = True
+    while changed:
+        changed = False
+        for attachment_name, entries in paired.items():
+            (a_name, a_frame), (b_name, b_frame) = entries
+            if a_name in transforms and b_name not in transforms:
+                transforms[b_name] = transforms[a_name] @ a_frame @ np.linalg.inv(b_frame)
+                alignment[b_name] = f"aligned via {attachment_name} to {a_name}"
+                changed = True
+            elif b_name in transforms and a_name not in transforms:
+                transforms[a_name] = transforms[b_name] @ b_frame @ np.linalg.inv(a_frame)
+                alignment[a_name] = f"aligned via {attachment_name} to {b_name}"
+                changed = True
+
+    unresolved = sorted(R15_PART_NAMES - set(transforms))
+    if unresolved:
+        raise RuntimeError(
+            f"Could not align all 15 R15 meshes using paired RigAttachments; unresolved={unresolved}. "
+            "No guessed positions were applied."
+        )
 
     assembled = out_dir / "assembled"
     assembled.mkdir(parents=True, exist_ok=True)
     scene = trimesh.Scene()
     part_reports = []
-    for role, part in parts.items():
-        transform = transforms.get(role)
-        if transform is None:
-            continue
+    for name in sorted(R15_PART_NAMES):
+        part = parts[name]
         mesh = part["mesh"].copy()
-        mesh.apply_transform(transform)
-        scene.add_geometry(mesh, geom_name=role, node_name=role)
-        part_path = assembled / f"{role}.glb"
+        mesh.apply_transform(transforms[name])
+        scene.add_geometry(mesh, geom_name=name, node_name=name)
+        part_path = assembled / f"{name}.glb"
         mesh.export(part_path, file_type="glb")
         part_reports.append({
-            "role": role, "asset_id": part["item_id"],
-            "vertices": len(mesh.vertices), "triangles": len(mesh.faces),
-            "attachment_alignment": alignment.get(role),
+            "name": name,
+            "source_asset_id": part["source_asset_id"],
+            "mesh_file": part["mesh_path"],
+            "texture_file": part["texture_path"],
+            "vertices": len(mesh.vertices),
+            "triangles": len(mesh.faces),
+            "attachment_alignment": alignment[name],
             "file": str(part_path),
         })
-    missing_parts = sorted(set(role_tokens) - set(parts))
-    missing_transforms = sorted(set(parts) - set(transforms))
-    if missing_parts:
-        raise RuntimeError(f"Avatar is missing body parts: {', '.join(missing_parts)}")
-    if missing_transforms or len(scene.geometry) != 6:
-        raise RuntimeError(
-            "Avatar assembly is incomplete; no GLB was accepted. "
-            f"Missing attachment transforms: {missing_transforms}; "
-            f"exported parts: {len(scene.geometry)}."
-        )
-    combined_path = assembled / f"avatar-{bundle_id}.glb"
+
+    combined_path = assembled / f"avatar-{bundle_id}-R15.glb"
     scene.export(combined_path, file_type="glb")
     reopened = trimesh.load(combined_path, force="scene")
-    if len(reopened.geometry) != len(scene.geometry):
-        raise RuntimeError("Combined avatar GLB validation failed: geometry count changed after reopening")
-    for geom in reopened.geometry.values():
-        if not len(geom.vertices) or not len(geom.faces):
-            raise RuntimeError("Combined avatar GLB validation failed: an empty mesh was exported")
+    if len(reopened.geometry) != 15:
+        raise RuntimeError(f"R15 GLB validation failed: expected 15 geometries, reopened {len(reopened.geometry)}.")
+    if any(not len(g.vertices) or not len(g.faces) for g in reopened.geometry.values()):
+        raise RuntimeError("R15 GLB validation failed: one or more body meshes are empty.")
     return {
         "combined_glb": str(combined_path),
-        "part_count": len(scene.geometry),
+        "part_count": len(reopened.geometry),
+        "expected_part_count": 15,
         "parts": part_reports,
         "attachment_alignment": alignment,
+        "source_assets": source_assets,
         "combined_glb_reopened_and_validated": True,
+        "rigged_animation_preserved": False,
     }
 
 
