@@ -30,15 +30,21 @@ def parse_ids(raw: str, maximum: int = 50) -> tuple[list[str], list[str]]:
 
 
 
-def rebase_download_paths(value, asset_id: str):
-    """Rebase report paths after per-asset outputs move under downloads/<id>/."""
-    if isinstance(value, str) and value.replace("\\", "/").startswith("downloads/"):
+def rebase_download_paths(value, asset_id: str, key: str | None = None):
+    """Rebase only path-valued report fields; never rewrite ordinary prose."""
+    path_fields = {
+        "file", "model_file", "mesh_file", "texture_file", "clothing_image",
+        "clothing_image_source", "blender_outputs", "blender_ready_files",
+        "image_files", "texture_candidates_not_assigned", "files",
+    }
+    is_path_field = key in path_fields or (isinstance(key, str) and key.endswith(("_file", "_path")))
+    if isinstance(value, str) and is_path_field and value.replace("\\", "/").startswith("downloads/"):
         normalized = value.replace("\\", "/")
         return f"downloads/{asset_id}/{normalized[len('downloads/'):]}"
     if isinstance(value, list):
-        return [rebase_download_paths(item, asset_id) for item in value]
+        return [rebase_download_paths(item, asset_id, key) for item in value]
     if isinstance(value, dict):
-        return {key: rebase_download_paths(item, asset_id) for key, item in value.items()}
+        return {name: rebase_download_paths(item, asset_id, name) for name, item in value.items()}
     return value
 
 
