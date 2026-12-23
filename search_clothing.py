@@ -9,6 +9,7 @@ import os
 import re
 import sys
 import time
+import random
 from pathlib import Path
 
 import requests
@@ -33,14 +34,24 @@ def search_items(query: str, subcategory: str, limit: int) -> list[dict]:
     while len(items) < limit:
         if cursor:
             params["Cursor"] = cursor
-        response = requests.get(CATALOG_URL, params=params, headers=HEADERS, timeout=45)
-        if response.status_code == 400:
-            # Numeric Clothing category is accepted by some Marketplace API deployments.
-            params["Category"] = "3"
+        response = None
+        for attempt in range(7):
             response = requests.get(CATALOG_URL, params=params, headers=HEADERS, timeout=45)
-        if response.status_code == 429:
-            time.sleep(3)
-            response = requests.get(CATALOG_URL, params=params, headers=HEADERS, timeout=45)
+            if response.status_code == 400 and params["Category"] == "Clothing":
+                # Some API deployments accept the numeric Clothing category instead.
+                params["Category"] = "3"
+                continue
+            if response.status_code != 429 and response.status_code < 500:
+                break
+            retry_after = response.headers.get("Retry-After", "")
+            try:
+                delay = min(45.0, max(1.0, float(retry_after)))
+            except ValueError:
+                delay = min(45.0, 2.0 ** attempt) + random.uniform(0.0, 0.8)
+            print(f"Marketplace rate-limited the request (HTTP {response.status_code}); retry {attempt + 1}/7 in {delay:.1f}s.")
+            time.sleep(delay)
+        if response is None:
+            raise RuntimeError("Marketplace request did not execute.")
         response.raise_for_status()
         payload = response.json()
         page = payload.get("data", [])
@@ -128,7 +139,9 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     manifest = {"source": "Roblox Marketplace API", "format": "PNG", "types": {}, "items": [], "errors": []}
     queries = {"shirts": args.shirt_query, "pants": args.pants_query, "tshirts": args.tshirt_query}
-    for kind in selected:
+    for kind_index, kind in enumerate(selected):
+        if kind_index:
+            time.sleep(2.0)
         config = KINDS[kind]
         print(f"Searching {config['subcategory']} for '{queries[kind]}'...")
         try:
