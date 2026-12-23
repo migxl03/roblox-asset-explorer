@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Download every downloadable Asset entry in a Roblox bundle and prepare Blender outputs."""
 from __future__ import annotations
-import argparse, json, os, re, shutil, subprocess, sys
+import argparse, json, os, re, shutil, subprocess, sys, time
 from pathlib import Path
 import requests
 import numpy as np
@@ -27,7 +27,6 @@ def bundle_details(bundle_id: str) -> dict:
                 raise
             delay = min(16.0, 2.0 ** attempt)
             print(f"Bundle API network error; retry {attempt + 1}/5 in {delay:.0f}s.", file=sys.stderr)
-            import time
             time.sleep(delay)
             continue
         if response.status_code == 429 or 500 <= response.status_code < 600:
