@@ -9,7 +9,7 @@ on:
         default: false
         type: boolean
       asset_ids:
-        description: "Optional explicit batch: one Roblox asset ID per line (used when search_all is false)"
+        description: "Paste IDs separated by commas, spaces or new lines. Example: 123, 456, 789"
         required: false
         default: ""
         type: string
@@ -24,11 +24,9 @@ on:
         default: ""
         type: string
       bundle_ids:
-        description: "Man and Woman official bundles (238 and 239), one per line"
+        description: "Optional bundle IDs, one per line (leave blank unless downloading bundles)"
         required: false
-        default: |
-          238
-          239
+        default: ""
         type: string
       share_url:
         description: "Roblox Marketplace asset or bundle URL (optional)"
@@ -67,7 +65,7 @@ jobs:
       - name: Install dependencies
         run: python -m pip install -r requirements.txt
       - name: Validate downloader scripts
-        run: python -m py_compile download_asset.py download_bundle.py convert_roblox_mesh.py search_download_batch.py
+        run: python -m py_compile download_asset.py download_bundle.py convert_roblox_mesh.py search_download_batch.py download_batch.py
       - name: Search and download all 29 visual descriptions
         if: inputs.search_all
         env:
@@ -88,22 +86,8 @@ jobs:
           set -uo pipefail
           VERSION_ARGS=()
           if [ -n "$ASSET_VERSION" ]; then VERSION_ARGS+=(--version "$ASSET_VERSION"); fi
-          if [ -n "${ASSET_IDS//[[:space:]]/}" ]; then
-            mkdir -p downloads .batch-work
-            success=0; failed=0
-            while IFS= read -r raw_id || [ -n "$raw_id" ]; do
-              id="$(printf '%s' "$raw_id" | tr -d '[:space:]')"
-              [ -z "$id" ] && continue
-              if ! [[ "$id" =~ ^[0-9]+$ ]]; then failed=$((failed+1)); continue; fi
-              work=".batch-work/$id"; mkdir -p "$work"
-              cp download_asset.py convert_roblox_mesh.py "$work/"
-              if (cd "$work" && python download_asset.py --asset-id "$id" --asset-kind "$ASSET_KIND" "${VERSION_ARGS[@]}"); then
-                mkdir -p "downloads/$id"; cp -a "$work/downloads/." "downloads/$id/"; success=$((success+1))
-              else
-                mkdir -p "downloads/$id"; printf '{"asset_id":"%s","status":"download_failed"}\n' "$id" > "downloads/$id/batch-status.json"; failed=$((failed+1))
-              fi
-            done <<< "$ASSET_IDS"
-            printf '{"successful":%s,"failed":%s}\n' "$success" "$failed" > downloads/batch-summary.json
+          if [ -n "${ASSET_IDS//[[:space:],;]/}" ]; then
+            python download_batch.py --ids "$ASSET_IDS" --asset-kind "$ASSET_KIND" "${VERSION_ARGS[@]}"
           elif [ -n "${BUNDLE_IDS//[[:space:]]/}" ]; then
             mkdir -p downloads .bundle-work
             success=0; failed=0
@@ -134,9 +118,10 @@ jobs:
             echo "Provide IDs, a bundle ID, or a Marketplace URL."; exit 2
           fi
       - name: Upload original assets and Blender exports
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: roblox-batch-download-${{ github.run_number }}
           path: downloads/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 14
