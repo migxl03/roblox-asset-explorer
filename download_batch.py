@@ -29,6 +29,19 @@ def parse_ids(raw: str, maximum: int = 50) -> tuple[list[str], list[str]]:
     return valid, errors
 
 
+
+def rebase_download_paths(value, asset_id: str):
+    """Rebase report paths after per-asset outputs move under downloads/<id>/."""
+    if isinstance(value, str) and value.replace("\\", "/").startswith("downloads/"):
+        normalized = value.replace("\\", "/")
+        return f"downloads/{asset_id}/{normalized[len('downloads/'):]}"
+    if isinstance(value, list):
+        return [rebase_download_paths(item, asset_id) for item in value]
+    if isinstance(value, dict):
+        return {key: rebase_download_paths(item, asset_id) for key, item in value.items()}
+    return value
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Download multiple Roblox assets from comma-separated or newline-separated IDs.")
     parser.add_argument("--ids", required=True, help="Example: 123456, 234567, 345678")
@@ -70,6 +83,14 @@ def main() -> int:
         produced = work / "downloads"
         if produced.exists():
             shutil.copytree(produced, target, dirs_exist_ok=True)
+        # Reports created in an isolated work directory use downloads/<file>.
+        # Rebase those paths to the actual batch artifact layout.
+        for json_path in target.rglob("*.json"):
+            try:
+                payload = json.loads(json_path.read_text(encoding="utf-8"))
+                json_path.write_text(json.dumps(rebase_download_paths(payload, asset_id), ensure_ascii=False, indent=2), encoding="utf-8")
+            except (OSError, json.JSONDecodeError):
+                continue
         (target / "download.log").write_text((proc.stdout or "") + ("\n--- STDERR ---\n" + proc.stderr if proc.stderr else ""), encoding="utf-8")
         asset_report_path = target / f"asset-{asset_id}-report.json"
         asset_report = {}
