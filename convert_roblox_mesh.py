@@ -241,22 +241,35 @@ def parse_mesh(path):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--mesh", type=Path, required=True)
-    p.add_argument("--texture", type=Path, required=True)
+    p.add_argument("--texture", type=Path, required=False, default=None)
+    p.add_argument("--color", default="#B0B0B0", help="Solid fallback color when no texture is available")
     p.add_argument("--out-dir", type=Path, required=True)
     p.add_argument("--name", default="roblox-accessory")
     a = p.parse_args()
     a.out_dir.mkdir(parents=True, exist_ok=True)
     version, pos, norm, uv, faces, lods, metadata = parse_mesh(a.mesh)
 
-    img = Image.open(a.texture).convert("RGBA")
-    img.name = f"{a.name}-texture.png"
-    mat = trimesh.visual.material.PBRMaterial(
-        name=f"{a.name}-material", baseColorTexture=img,
-        metallicFactor=0.0, roughnessFactor=1.0, doubleSided=True
-    )
+    img = Image.open(a.texture).convert("RGBA") if a.texture else None
+    if img is not None:
+        img.name = f"{a.name}-texture.png"
+        mat = trimesh.visual.material.PBRMaterial(
+            name=f"{a.name}-material", baseColorTexture=img,
+            metallicFactor=0.0, roughnessFactor=1.0, doubleSided=True
+        )
+        visual = trimesh.visual.TextureVisuals(uv=uv, material=mat)
+    else:
+        color = a.color.lstrip("#")
+        if len(color) != 6 or not re.fullmatch(r"[0-9a-fA-F]{6}", color):
+            raise ValueError("--color must be a six-digit hex RGB value")
+        rgba = [int(color[i:i+2], 16) for i in (0,2,4)] + [255]
+        mat = trimesh.visual.material.PBRMaterial(
+            name=f"{a.name}-material", baseColorFactor=rgba,
+            metallicFactor=0.0, roughnessFactor=1.0, doubleSided=True
+        )
+        visual = trimesh.visual.ColorVisuals(mesh=None, vertex_colors=np.tile(rgba, (len(pos),1)))
     glbmesh = trimesh.Trimesh(
         vertices=pos, faces=faces, vertex_normals=norm,
-        visual=trimesh.visual.TextureVisuals(uv=uv, material=mat), process=False
+        visual=visual, process=False
     )
     glb = a.out_dir / f"{a.name}.glb"
     glbmesh.export(glb, file_type="glb")
@@ -265,7 +278,7 @@ def main():
     objuv[:, 1] = 1.0 - objuv[:, 1]
     objmesh = trimesh.Trimesh(
         vertices=pos, faces=faces, vertex_normals=norm,
-        visual=trimesh.visual.TextureVisuals(uv=objuv, material=mat), process=False
+        visual=(trimesh.visual.TextureVisuals(uv=objuv, material=mat) if img is not None else trimesh.visual.ColorVisuals(mesh=None, vertex_colors=np.tile(rgba, (len(pos),1)))), process=False
     )
     obj = a.out_dir / f"{a.name}.obj"
     objmesh.export(obj, file_type="obj")
@@ -286,16 +299,18 @@ def main():
         raise RuntimeError("GLB validation: expected one mesh")
     gm = geos[0]
     tex = getattr(getattr(gm.visual, "material", None), "baseColorTexture", None)
-    if len(gm.vertices) != len(pos) or len(gm.faces) != len(faces) or tex is None or tex.size != img.size:
-        raise RuntimeError("GLB geometry/embedded texture validation failed")
-    if not obj.exists() or not mtl.exists() or not texture.exists() or texture.name not in mtl.read_text(encoding="utf-8"):
+    if len(gm.vertices) != len(pos) or len(gm.faces) != len(faces):
+        raise RuntimeError("GLB geometry validation failed")
+    if img is not None and (tex is None or tex.size != img.size):
+        raise RuntimeError("GLB embedded texture validation failed")
+    if not obj.exists() or not mtl.exists() or (img is not None and (not texture.exists() or texture.name not in mtl.read_text(encoding="utf-8"))):
         raise RuntimeError("OBJ/MTL/PNG bundle validation failed")
 
     report = {
         "source_mesh_version": version, "vertices": len(pos), "lod0_triangles": len(faces),
-        "lod_offsets": list(lods), "texture": texture.name, "texture_size": list(img.size),
-        "outputs": [glb.name, obj.name, mtl.name, texture.name],
-        "glb_reopened_and_validated": True, "glb_embedded_texture_validated": True,
+        "lod_offsets": list(lods), "texture": texture.name if img is not None else None, "texture_size": list(img.size) if img is not None else None,
+        "outputs": [glb.name, obj.name, mtl.name] + ([texture.name] if img is not None else []),
+        "glb_reopened_and_validated": True, "glb_embedded_texture_validated": img is not None,
         "obj_bundle_validated": True, **metadata
     }
     (a.out_dir / f"{a.name}-conversion-report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
