@@ -38,8 +38,8 @@ def wedge(s):
 def make(cls,p,cp):
  s=vec(p.get("size") or p.get("Size"),[1,1,1]); mt=cp.get("MeshType") if cp else None
  if cls in ("WedgePart","CornerWedgePart") or mt==2:m=wedge(s)
+ elif (cp.get("__class")=="CylinderMesh") or mt==4 or p.get("shape")==2:m=trimesh.creation.cylinder(radius=.5,height=1,sections=24);m.apply_scale(s)
  elif mt==3 or p.get("shape")==1:m=trimesh.creation.icosphere(subdivisions=2,radius=.5);m.apply_scale(s)
- elif mt==4 or p.get("shape")==2:m=trimesh.creation.cylinder(radius=.5,height=1,sections=24);m.apply_scale(s)
  else:m=trimesh.creation.box(extents=s)
  if cp:
   m.apply_scale(vec(cp.get("Scale"),[1,1,1]));m.apply_translation(vec(cp.get("Offset"),[0,0,0]))
@@ -72,6 +72,7 @@ def xml_export(src,out):
   if alpha<=.001:invisible+=1;continue
   child=next((x for x in it.findall("Item") if x.get("class") in ("SpecialMesh","BlockMesh","CylinderMesh")),None)
   cp=values(child) if child is not None else {}
+  if child is not None:cp["__class"]=child.get("class")
   m=make(cls,p,cp);m.apply_transform(frame(p.get("CFrame")))
   rgb=color(p);rgba=[int(max(0,min(1,x))*255) for x in rgb]+[int(alpha*255)]
   m.visual=trimesh.visual.ColorVisuals(mesh=m,vertex_colors=np.tile(rgba,(len(m.vertices),1)))
@@ -94,7 +95,8 @@ def binary_export(src,out):
   if float(p.get("Transparency") or 0)>=.999:continue
   cp={}
   for ch in obj.get("children",[]):
-   if ch and ch.get("class_name") in ("SpecialMesh","BlockMesh","CylinderMesh"):cp=ch.get("properties",{});break
+   if ch and ch.get("class_name") in ("SpecialMesh","BlockMesh","CylinderMesh"):
+    cp=dict(ch.get("properties",{}));cp["__class"]=ch.get("class_name");break
   m=make(cls,{"Size":p.get("Size") or p.get("size")},cp);m.apply_transform(frame(p.get("CFrame")))
   rgb=color(p);alpha=1-float(p.get("Transparency") or 0);rgba=[int(max(0,min(1,x))*255) for x in rgb]+[int(alpha*255)]
   m.visual=trimesh.visual.ColorVisuals(mesh=m,vertex_colors=np.tile(rgba,(len(m.vertices),1)))
