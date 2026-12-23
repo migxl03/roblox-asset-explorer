@@ -26,7 +26,7 @@ def main() -> int:
     bpy.ops.wm.read_factory_settings(use_empty=True)
     result = bpy.ops.import_scene.gltf(filepath=str(glb))
     if "FINISHED" not in result:
-        raise SystemExit(f"Blender GLB importer did not finish: {result}")
+        raise RuntimeError(f"Blender GLB importer did not finish: {result}")
 
     meshes = [obj for obj in bpy.context.scene.objects if obj.type == "MESH"]
     if not meshes:
@@ -53,7 +53,9 @@ def main() -> int:
         "images": len(bpy.data.images),
         "imported_in_blender": True,
     }
-    print("BLENDER_GLB_VALIDATION=" + json.dumps(report, ensure_ascii=False))
+    report_path = glb.with_suffix(glb.suffix + ".blender-validation.json")
+    report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    print("BLENDER_GLB_VALIDATION=" + json.dumps(report, ensure_ascii=False), flush=True)
     return 0
 
 
