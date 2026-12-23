@@ -89,3 +89,8 @@ Binary and XML model exports are static: scripts, runtime behavior, physics, con
 - Multi-ID runs keep each item's original files and per-item log. The batch report distinguishes `success`, `partial`, `failed`, and `invalid`; generated paths are rebased to the final `downloads/<asset-id>/` artifact folders.
 - In the workflow, explicitly entered bundle IDs, asset IDs, and share URLs take priority over the prefilled batch IDs. This means you can use a bundle without first clearing the default ID list.
 - The test workflows compile all Python modules and run the full unit test suite. Push validation also includes smoke integration for Man/Woman R15 bundles and the XML/binary model examples `104517099` and `5057028564`.
+
+
+### Blender smoke validation
+
+On pushes to `main`, the validation workflow downloads the real XML model `104517099` and binary model `5057028564`, verifies their GLB geometry with trimesh, then imports both files into Blender in background mode using `validate_blender_glb.py`. The Blender smoke test checks that Blender creates mesh objects with non-empty polygons and finite vertex coordinates. This integration test covers those two fixtures; other user-supplied assets still receive the converter's file-level validation unless separately run through Blender.
