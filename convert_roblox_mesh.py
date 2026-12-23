@@ -284,14 +284,15 @@ def main():
     objmesh.export(obj, file_type="obj")
     mtl = a.out_dir / "material.mtl"
     texture = a.out_dir / f"{a.name}-texture.png"
-    # Keep the downloaded dependency intact: several bundle parts can share one texture.
-    img.save(texture, format="PNG")
-    if mtl.exists():
-        import re as _re
-        mtl.write_text(
-            _re.sub(r"(?m)^(map_Kd\s+).+$", lambda m: m.group(1) + texture.name,
-                    mtl.read_text(encoding="utf-8")), encoding="utf-8"
-        )
+    if img is not None:
+        # Keep the downloaded dependency intact: several bundle parts can share one texture.
+        img.save(texture, format="PNG")
+        if mtl.exists():
+            import re as _re
+            mtl.write_text(
+                _re.sub(r"(?m)^(map_Kd\s+).+$", lambda m: m.group(1) + texture.name,
+                        mtl.read_text(encoding="utf-8")), encoding="utf-8"
+            )
 
     scene = trimesh.load(glb, force="scene")
     geos = list(scene.geometry.values())
