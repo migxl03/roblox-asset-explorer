@@ -290,9 +290,31 @@ def main():
         if mtl.exists():
             import re as _re
             mtl.write_text(
-                _re.sub(r"(?m)^(map_Kd\s+).+$", lambda m: m.group(1) + texture.name,
+                _re.sub(r"(?m)^(map_Kd\\s+).+$", lambda m: m.group(1) + texture.name,
                         mtl.read_text(encoding="utf-8")), encoding="utf-8"
             )
+    else:
+        # Trimesh may export a vertex-colored OBJ without an MTL. Create a
+        # portable solid-color MTL and link it explicitly for Blender/importers.
+        obj_text = obj.read_text(encoding="utf-8", errors="replace")
+        material_name = "roblox_solid_material"
+        if not re.search(r"(?m)^mtllib\\s+", obj_text):
+            obj_text = f"mtllib {mtl.name}\\n" + obj_text
+        if not re.search(r"(?m)^usemtl\\s+", obj_text):
+            lines = obj_text.splitlines()
+            face_index = next((i for i, line in enumerate(lines) if line.startswith("f ")), len(lines))
+            lines.insert(face_index, f"usemtl {material_name}")
+            obj_text = "\\n".join(lines) + "\\n"
+        obj.write_text(obj_text, encoding="utf-8")
+        rgb = [int(color[i:i+2], 16) / 255.0 for i in (0, 2, 4)]
+        mtl.write_text(
+            f"newmtl {material_name}\\n"
+            f"Ka {rgb[0]:.6f} {rgb[1]:.6f} {rgb[2]:.6f}\\n"
+            f"Kd {rgb[0]:.6f} {rgb[1]:.6f} {rgb[2]:.6f}\\n"
+            "Ks 0.000000 0.000000 0.000000\\n"
+            "d 1.0\\nillum 1\\n",
+            encoding="utf-8",
+        )
 
     scene = trimesh.load(glb, force="scene")
     geos = list(scene.geometry.values())
@@ -304,7 +326,8 @@ def main():
         raise RuntimeError("GLB geometry validation failed")
     if img is not None and (tex is None or tex.size != img.size):
         raise RuntimeError("GLB embedded texture validation failed")
-    if not obj.exists() or not mtl.exists() or (img is not None and (not texture.exists() or texture.name not in mtl.read_text(encoding="utf-8"))):
+    obj_text = obj.read_text(encoding="utf-8", errors="replace") if obj.exists() else ""
+    if not obj.exists() or not mtl.exists() or mtl.name not in obj_text or (img is not None and (not texture.exists() or texture.name not in mtl.read_text(encoding="utf-8"))):
         raise RuntimeError("OBJ/MTL/PNG bundle validation failed")
 
     report = {
