@@ -4,6 +4,10 @@ from __future__ import annotations
 import argparse, json, os, re, shutil, subprocess, sys
 from pathlib import Path
 import requests
+import numpy as np
+import trimesh
+from PIL import Image
+from convert_roblox_mesh import parse_mesh
 from download_asset import fetch_asset, detect_extension
 
 CATALOG = "https://catalog.roblox.com/v1/bundles"
@@ -35,6 +39,198 @@ def refs_in(data: bytes) -> list[str]:
         elif tokens:
             refs.add(tokens[0].decode("ascii"))
     return sorted(refs)
+
+
+
+def cframe_matrix(value):
+    """Convert a parsed Roblox CFrame {components:[x,y,z,r00..r22]} to 4x4."""
+    if not isinstance(value, dict):
+        return None
+    components = value.get("components")
+    if not isinstance(components, list) or len(components) != 12:
+        return None
+    arr = np.asarray(components, dtype=np.float64)
+    if not np.isfinite(arr).all():
+        return None
+    matrix = np.eye(4, dtype=np.float64)
+    matrix[:3, :3] = arr[3:].reshape((3, 3))
+    matrix[:3, 3] = arr[:3]
+    return matrix
+
+
+def parse_rbxm_part(path: Path) -> dict:
+    """Read the MeshPart's local attachments and color from a Roblox binary model."""
+    from rbxm_parser import BinaryRbxmParser
+    parser = BinaryRbxmParser.from_file(path)
+    meshparts = [obj for obj in parser.objects if obj and obj.get("class_name") == "MeshPart"]
+    if not meshparts:
+        raise RuntimeError(f"No MeshPart instance found in {path.name}")
+    meshpart = meshparts[0]
+    props = meshpart.get("properties", {})
+    attachments = {}
+    for obj in parser.objects:
+        if not obj or obj.get("class_name") != "Attachment" or obj.get("parent") is not meshpart:
+            continue
+        ap = obj.get("properties", {})
+        name = ap.get("Name")
+        frame = cframe_matrix(ap.get("CFrame"))
+        if name and frame is not None:
+            attachments[str(name)] = frame
+    color = props.get("Color3")
+    if isinstance(color, dict) and all(k in color for k in ("r", "g", "b")):
+        color = [float(color["r"]), float(color["g"]), float(color["b"]), 1.0]
+    else:
+        color = [0.78, 0.72, 0.64, 1.0]
+    color = [max(0.0, min(1.0, x)) for x in color]
+    return {
+        "meshpart_name": props.get("Name", "MeshPart"),
+        "meshpart_cframe": cframe_matrix(props.get("CFrame")),
+        "attachments": attachments,
+        "color": color,
+        "mesh_id": props.get("MeshId"),
+        "size": props.get("Size"),
+        "class_count": len(meshparts),
+    }
+
+
+def make_mesh_from_file(mesh_path: Path, texture_path: Path | None, color) -> trimesh.Trimesh:
+    """Create a textured or solid-color mesh from a Roblox FileMesh dependency."""
+    version, pos, normals, uv, faces, _lods, _metadata = parse_mesh(mesh_path)
+    if texture_path and texture_path.exists():
+        image = Image.open(texture_path).convert("RGBA")
+        material = trimesh.visual.material.PBRMaterial(
+            name=mesh_path.stem + "-material",
+            baseColorTexture=image,
+            metallicFactor=0.0,
+            roughnessFactor=1.0,
+            doubleSided=True,
+        )
+        visual = trimesh.visual.TextureVisuals(uv=uv, material=material)
+    else:
+        rgba = [int(round(max(0.0, min(1.0, float(x))) * 255)) for x in color[:4]]
+        material = trimesh.visual.material.PBRMaterial(
+            name=mesh_path.stem + "-material",
+            baseColorFactor=rgba,
+            metallicFactor=0.0,
+            roughnessFactor=1.0,
+            doubleSided=True,
+        )
+        visual = trimesh.visual.TextureVisuals(uv=uv, material=material)
+    return trimesh.Trimesh(
+        vertices=pos, faces=faces, vertex_normals=normals,
+        visual=visual, process=False
+    )
+
+
+def assemble_avatar_from_bundle(bundle_id: str, details: dict, report: dict, out_dir: Path) -> dict:
+    """Align R15 body pieces by their paired Roblox RigAttachments and export combined GLB."""
+    from download_asset import detect_extension
+    role_tokens = {
+        "torso": ("torso",),
+        "head": ("face - head",),
+        "right_arm": ("right arm",),
+        "left_arm": ("left arm",),
+        "right_leg": ("right leg",),
+        "left_leg": ("left leg",),
+    }
+    wanted_attachments = {
+        "head": "NeckRigAttachment",
+        "right_arm": "RightShoulderRigAttachment",
+        "left_arm": "LeftShoulderRigAttachment",
+        "right_leg": "RightHipRigAttachment",
+        "left_leg": "LeftHipRigAttachment",
+    }
+    bundle_root = out_dir
+    item_reports = {str(x.get("id")): x for x in report.get("items", [])}
+    parts = {}
+    for item in details.get("items", []):
+        if item.get("type") != "Asset" or not str(item.get("id", "")).isdigit():
+            continue
+        name = str(item.get("name", "")).lower()
+        role = next((key for key, tokens in role_tokens.items() if any(token in name for token in tokens)), None)
+        if not role or role in parts:
+            continue
+        item_id = str(item["id"])
+        root_path = bundle_root / f"asset-{item_id}.rbxm"
+        row = item_reports.get(item_id, {})
+        if not root_path.exists():
+            continue
+        deps = [d for d in row.get("dependencies", []) if d.get("file") and Path(d["file"]).exists()]
+        mesh_candidates = [Path(d["file"]) for d in deps if Path(d["file"]).suffix.lower() in (".asset", ".mesh") and Path(d["file"]).read_bytes().startswith(b"version ")]
+        image_candidates = [Path(d["file"]) for d in deps if Path(d["file"]).suffix.lower() in (".png", ".jpg", ".jpeg")]
+        if not mesh_candidates:
+            continue
+        metadata = parse_rbxm_part(root_path)
+        mesh_path = mesh_candidates[0]
+        texture_path = image_candidates[0] if image_candidates else None
+        mesh = make_mesh_from_file(mesh_path, texture_path, metadata["color"])
+        parts[role] = {
+            "mesh": mesh,
+            "metadata": metadata,
+            "mesh_path": str(mesh_path),
+            "texture_path": str(texture_path) if texture_path else None,
+            "item_id": item_id,
+        }
+
+    if "torso" not in parts:
+        raise RuntimeError("Could not find a convertible torso MeshPart in this bundle.")
+    torso = parts["torso"]
+    torso_attachments = torso["metadata"]["attachments"]
+    # The torso is the character coordinate origin. Every other body piece is
+    # positioned by making its matching RigAttachment coincide with the torso.
+    transforms = {"torso": np.eye(4, dtype=np.float64)}
+    alignment = {"torso": "origin"}
+    for role, attachment_name in wanted_attachments.items():
+        if role not in parts:
+            continue
+        target_attachment = parts[role]["metadata"]["attachments"].get(attachment_name)
+        torso_attachment = torso_attachments.get(attachment_name)
+        if torso_attachment is None or target_attachment is None:
+            alignment[role] = f"missing attachment: {attachment_name}"
+            continue
+        transforms[role] = torso_attachment @ np.linalg.inv(target_attachment)
+        alignment[role] = f"aligned using {attachment_name}"
+
+    assembled = out_dir / "assembled"
+    assembled.mkdir(parents=True, exist_ok=True)
+    scene = trimesh.Scene()
+    part_reports = []
+    for role, part in parts.items():
+        transform = transforms.get(role)
+        if transform is None:
+            continue
+        mesh = part["mesh"].copy()
+        mesh.apply_transform(transform)
+        scene.add_geometry(mesh, geom_name=role, node_name=role)
+        part_path = assembled / f"{role}.glb"
+        mesh.export(part_path, file_type="glb")
+        part_reports.append({
+            "role": role, "asset_id": part["item_id"],
+            "vertices": len(mesh.vertices), "triangles": len(mesh.faces),
+            "attachment_alignment": alignment.get(role),
+            "file": str(part_path),
+        })
+    if len(scene.geometry) < 6:
+        missing = sorted(set(role_tokens) - set(parts))
+        # The head or a limb is never silently fabricated.
+        if missing:
+            raise RuntimeError(f"Avatar is missing body parts: {', '.join(missing)}")
+    combined_path = assembled / f"avatar-{bundle_id}.glb"
+    scene.export(combined_path, file_type="glb")
+    reopened = trimesh.load(combined_path, force="scene")
+    if len(reopened.geometry) != len(scene.geometry):
+        raise RuntimeError("Combined avatar GLB validation failed: geometry count changed after reopening")
+    for geom in reopened.geometry.values():
+        if not len(geom.vertices) or not len(geom.faces):
+            raise RuntimeError("Combined avatar GLB validation failed: an empty mesh was exported")
+    return {
+        "combined_glb": str(combined_path),
+        "part_count": len(scene.geometry),
+        "parts": part_reports,
+        "attachment_alignment": alignment,
+        "combined_glb_reopened_and_validated": True,
+    }
+
 
 def main() -> int:
     p=argparse.ArgumentParser()
@@ -123,6 +319,15 @@ def main() -> int:
                 report["blender_ready_files"].extend(outputs)
             except Exception as e:
                 report["unsupported"].append({"file":mesh["file"],"reason":f"Conversion failed: {e}"})
+
+    try:
+        assembled_report = assemble_avatar_from_bundle(a.bundle_id, details, report, out)
+        report["assembled_avatar"] = assembled_report
+        report["blender_ready_files"].append(assembled_report["combined_glb"])
+        report["blender_ready_files"].extend(part["file"] for part in assembled_report["parts"])
+    except Exception as exc:
+        report["assembled_avatar"] = {"error": str(exc)}
+        report["unsupported"].append({"reason": f"Avatar assembly failed: {exc}"})
 
     report["format_support"]={"original_payloads_preserved":True,"native_blender_formats":sorted(native),"static_roblox_filemesh_v1_v4":True,"static_roblox_filemesh_v7_draco":True,"v7_geometry_exported_static_when_skinning_present":True,"rigging_and_facial_animation_preserved":False,"automatic_full_rig_assembly":False}
     report["note"]="Each bundle Asset is downloaded with its referenced dependencies. Static FileMesh v1-v4 and Draco-compressed v7 geometry are exported to GLB and OBJ/MTL, with PNG textures when available. For v7 meshes, geometry, UVs and normals are decoded; SKINNING/FACS chunks are detected but rigging and facial animation are not yet transferred into GLB. Other recognized Blender interchange files are preserved and copied unchanged. This does not claim a fully rigged assembled avatar or Blender-app launch validation."
