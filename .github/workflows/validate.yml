@@ -32,3 +32,45 @@ jobs:
         run: python -m py_compile download_asset.py download_bundle.py convert_roblox_mesh.py
       - name: Test legacy and modern Roblox mesh parsers
         run: python -m unittest discover -s tests -v
+
+  avatar-integration:
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install converter and RBXM parser dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Download and assemble official Man and Woman bundles
+        env:
+          ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p .integration
+          for bundle in 238 239; do
+            mkdir -p ".integration/bundle-$bundle"
+            (cd ".integration/bundle-$bundle" && python "$GITHUB_WORKSPACE/download_bundle.py" --bundle-id "$bundle")
+            python - "$bundle" <<'PY'
+          import json, pathlib, sys
+          bundle = sys.argv[1]
+          report = json.loads(pathlib.Path(f".integration/bundle-{bundle}/downloads/bundle-{bundle}-report.json").read_text())
+          result = report.get("assembled_avatar", {})
+          if result.get("error"):
+              raise SystemExit(f"Bundle {bundle} assembly failed: {result['error']}")
+          if result.get("part_count") != 6 or not result.get("combined_glb_reopened_and_validated"):
+              raise SystemExit(f"Bundle {bundle} did not produce a validated 6-part avatar: {result}")
+          combined = pathlib.Path(f".integration/bundle-{bundle}/downloads") / pathlib.Path(result["combined_glb"]).name
+          if not combined.exists():
+              raise SystemExit(f"Missing combined GLB: {combined}")
+          print(f"Bundle {bundle}: validated {result['part_count']} aligned body parts -> {combined}")
+          PY
+          done
+      - name: Upload assembled avatar integration artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: assembled-man-woman-avatars
+          path: .integration/
+          if-no-files-found: error
+          retention-days: 7
