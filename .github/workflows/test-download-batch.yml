@@ -5,7 +5,7 @@ on:
     paths:
       - "download_batch.py"
       - "download_asset.py"
-      - "convert_roblox_mesh.py"
+      - "convert_roblox_mesh.py, convert_roblox_model.py"
       - "tests/test_download_batch.py"
       - ".github/workflows/test-download-batch.yml"
   pull_request:
@@ -32,4 +32,4 @@ jobs:
       - name: Compile batch downloader
         run: python -m py_compile download_batch.py download_asset.py convert_roblox_mesh.py
       - name: Test ID parsing
-        run: python -m unittest discover -s tests -p 'test_download_batch.py'
+        run: python -m py_compile download_asset.py convert_roblox_model.py\n      - name: Run batch tests\n        run: python -m unittest discover -s tests -p 'test_download_batch.py'
