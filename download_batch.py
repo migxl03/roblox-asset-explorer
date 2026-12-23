@@ -53,10 +53,16 @@ def main() -> int:
         work.mkdir(parents=True)
         shutil.copy2("download_asset.py", work / "download_asset.py")
         shutil.copy2("convert_roblox_mesh.py", work / "convert_roblox_mesh.py")
+        shutil.copy2("convert_roblox_model.py", work / "convert_roblox_model.py")
         command = [sys.executable, "download_asset.py", "--asset-id", asset_id, "--asset-kind", args.asset_kind]
         if args.version:
             command += ["--version", args.version]
-        proc = subprocess.run(command, cwd=work, text=True, capture_output=True)
+        try:
+            proc = subprocess.run(command, cwd=work, text=True, capture_output=True, timeout=900)
+        except subprocess.TimeoutExpired:
+            proc = subprocess.CompletedProcess(command, 124, "", "Batch item exceeded the 900-second timeout.")
+        except OSError as exc:
+            proc = subprocess.CompletedProcess(command, 127, "", f"Could not start downloader: {type(exc).__name__}: {exc}")
         target = root / asset_id
         if target.exists():
             shutil.rmtree(target)
@@ -65,7 +71,22 @@ def main() -> int:
         if produced.exists():
             shutil.copytree(produced, target, dirs_exist_ok=True)
         (target / "download.log").write_text((proc.stdout or "") + ("\n--- STDERR ---\n" + proc.stderr if proc.stderr else ""), encoding="utf-8")
-        result = {"asset_id": asset_id, "status": "success" if proc.returncode == 0 else "failed", "return_code": proc.returncode, "files": sorted(str(p.relative_to(target)) for p in target.rglob("*") if p.is_file())}
+        asset_report_path = target / f"asset-{asset_id}-report.json"
+        asset_report = {}
+        if asset_report_path.exists():
+            try:
+                asset_report = json.loads(asset_report_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                asset_report = {}
+        conversion = asset_report.get("conversion_status") or (asset_report.get("model_conversion") or {}).get("conversion_status")
+        status = "failed" if proc.returncode else ("partial" if conversion == "partial" or str(asset_report.get("asset_kind", "")).endswith("-partial") else "success")
+        result = {
+            "asset_id": asset_id,
+            "status": status,
+            "return_code": proc.returncode,
+            "conversion_status": conversion,
+            "files": sorted(str(p.relative_to(target)) for p in target.rglob("*") if p.is_file()),
+        }
         if proc.returncode:
             result["error"] = (proc.stderr or proc.stdout or "Downloader exited without details")[-3000:]
         results.append(result)
@@ -73,13 +94,14 @@ def main() -> int:
     summary = {
         "requested_unique_ids": len(ids),
         "successful": sum(x.get("status") == "success" for x in results),
+        "partial": sum(x.get("status") == "partial" for x in results),
         "failed": sum(x.get("status") == "failed" for x in results),
         "invalid": sum(x.get("status") == "invalid" for x in results),
         "results": results,
     }
     (root / "batch-summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(json.dumps({k: summary[k] for k in ("requested_unique_ids", "successful", "failed", "invalid")}, indent=2))
-    return 0 if summary["successful"] else 1
+    print(json.dumps({k: summary[k] for k in ("requested_unique_ids", "successful", "partial", "failed", "invalid")}, indent=2))
+    return 0 if summary["successful"] + summary["partial"] else 1
 
 
 if __name__ == "__main__":
