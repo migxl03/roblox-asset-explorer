@@ -99,13 +99,16 @@ def main() -> int:
         meshes=[x for x in candidates if x["extension"] in (".asset",".mesh") and Path(x["file"]).read_bytes().startswith(b"version ")]
         images=[x for x in candidates if x["extension"] in (".png",".jpg",".jpeg")]
         for index,mesh in enumerate(meshes):
-            if not images:
-                report["unsupported"].append({"file":mesh["file"],"reason":"Static mesh found but this bundle item did not expose a texture dependency."})
-                continue
-            texture=images[min(index,len(images)-1)]
+            texture=images[min(index,len(images)-1)] if images else None
             name=f"roblox-bundle-{a.bundle_id}-item-{row['id']}-mesh-{mesh['asset_id']}"
             try:
-                subprocess.run([sys.executable,"convert_roblox_mesh.py","--mesh",mesh["file"],"--texture",texture["file"],"--out-dir",str(out),"--name",name],check=True,timeout=180)
+                command=[sys.executable,"convert_roblox_mesh.py","--mesh",mesh["file"],"--out-dir",str(out),"--name",name]
+                if texture:
+                    command.extend(["--texture",texture["file"]])
+                else:
+                    # Body-part MeshParts often use Roblox body colors rather than an image map.
+                    command.extend(["--color","#B8B8B8"])
+                subprocess.run(command,check=True,timeout=180)
                 # Give every OBJ its own MTL so later bundle parts cannot overwrite its texture link.
                 obj_path=out/f"{name}.obj"
                 shared_mtl=out/"material.mtl"
@@ -114,12 +117,15 @@ def main() -> int:
                     shutil.copy2(shared_mtl,item_mtl)
                     obj_text=obj_path.read_text(encoding="utf-8",errors="replace")
                     obj_path.write_text(obj_text.replace("mtllib material.mtl",f"mtllib {item_mtl.name}"),encoding="utf-8")
-                report["blender_ready_files"].extend([str(out/f"{name}.glb"),str(obj_path),str(item_mtl),str(out/f"{name}-texture.png")])
+                outputs=[str(out/f"{name}.glb"),str(obj_path),str(item_mtl)]
+                texture_output=out/f"{name}-texture.png"
+                if texture_output.exists(): outputs.append(str(texture_output))
+                report["blender_ready_files"].extend(outputs)
             except Exception as e:
                 report["unsupported"].append({"file":mesh["file"],"reason":f"Conversion failed: {e}"})
 
-    report["format_support"]={"original_payloads_preserved":True,"native_blender_formats":sorted(native),"static_roblox_filemesh_v4":True,"static_roblox_filemesh_v7_draco":True,"v7_geometry_exported_static_when_skinning_present":True,"rigging_and_facial_animation_preserved":False,"automatic_full_rig_assembly":False}
-    report["note"]="Each bundle Asset is downloaded with its referenced dependencies. Static FileMesh v4 and Draco-compressed v7 geometry plus texture are exported to GLB and OBJ/MTL/PNG. For v7 meshes, geometry, UVs and normals are decoded; SKINNING/FACS chunks are detected but rigging and facial animation are not yet transferred into GLB. Other recognized Blender interchange files are preserved and copied unchanged. This does not claim a fully rigged assembled avatar or Blender-app launch validation."
+    report["format_support"]={"original_payloads_preserved":True,"native_blender_formats":sorted(native),"static_roblox_filemesh_v1_v4":True,"static_roblox_filemesh_v7_draco":True,"v7_geometry_exported_static_when_skinning_present":True,"rigging_and_facial_animation_preserved":False,"automatic_full_rig_assembly":False}
+    report["note"]="Each bundle Asset is downloaded with its referenced dependencies. Static FileMesh v1-v4 and Draco-compressed v7 geometry are exported to GLB and OBJ/MTL, with PNG textures when available. For v7 meshes, geometry, UVs and normals are decoded; SKINNING/FACS chunks are detected but rigging and facial animation are not yet transferred into GLB. Other recognized Blender interchange files are preserved and copied unchanged. This does not claim a fully rigged assembled avatar or Blender-app launch validation."
     (out/f"bundle-{a.bundle_id}-report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
     print(json.dumps(report,ensure_ascii=False,indent=2))
     return 0
