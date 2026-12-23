@@ -1,5 +1,7 @@
 name: Search and Download Classic Roblox Clothing
 
+# Push-triggered once when this workflow is installed; also available manually.
+
 on:
   workflow_dispatch:
     inputs:
