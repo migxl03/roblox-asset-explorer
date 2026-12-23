@@ -1,0 +1,60 @@
+name: Search and Download Classic Roblox Clothing
+
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: "Maximum downloadable items per clothing type"
+        required: true
+        default: "10"
+        type: string
+      types:
+        description: "Classic clothing types to download"
+        required: true
+        default: "shirts,pants,tshirts"
+        type: choice
+        options:
+          - shirts,pants,tshirts
+          - shirts,pants
+          - shirts
+          - pants
+          - tshirts
+  push:
+    paths:
+      - ".github/workflows/clothing.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  clothing:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: python -m pip install requests "Pillow>=10,<13"
+      - name: Search Marketplace and download clothing PNGs
+        env:
+          ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
+          CLOTHING_LIMIT: ${{ github.event.inputs.limit || '10' }}
+          CLOTHING_TYPES: ${{ github.event.inputs.types || 'shirts,pants,tshirts' }}
+        run: >-
+          python search_clothing.py
+          --limit "$CLOTHING_LIMIT"
+          --types "$CLOTHING_TYPES"
+      - name: Package downloadable clothing
+        run: |
+          cd downloads
+          zip -r ../classic-clothing-r15.zip classic-clothing
+      - name: Upload final clothing package
+        uses: actions/upload-artifact@v4
+        with:
+          name: classic-clothing-r15
+          path: classic-clothing-r15.zip
+          if-no-files-found: error
+          retention-days: 14
