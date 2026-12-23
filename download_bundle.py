@@ -38,7 +38,6 @@ def bundle_details(bundle_id: str) -> dict:
             except (TypeError, ValueError):
                 delay = min(16.0, 2.0 ** attempt)
             print(f"Bundle API HTTP {response.status_code}; retry {attempt + 1}/5 in {delay:.0f}s.", file=sys.stderr)
-            import time
             time.sleep(delay)
             continue
         if not response.ok:
