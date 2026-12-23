@@ -251,6 +251,25 @@ def main() -> int:
             report["asset_kind"] = "3d-conversion-failed"
             report["error"] = f"Mesh conversion failed: {exc}"
             report["note"] = "Original Roblox mesh and texture are preserved; no Blender-ready export was produced."
+    elif model_ext in (".rbxmx", ".rbxm") and args.asset_kind == "auto":
+        try:
+            model_converter = Path(__file__).resolve().with_name("convert_roblox_model.py")
+            glb_path = out_dir / f"roblox-model-{args.asset_id}.glb"
+            subprocess.run([
+                sys.executable, str(model_converter),
+                "--input", str(model_path.resolve()),
+                "--out", str(glb_path.resolve()),
+            ], check=True, timeout=300)
+            report_path = glb_path.with_suffix(".conversion-report.json")
+            conversion = json.loads(report_path.read_text(encoding="utf-8")) if report_path.exists() else {}
+            report["asset_kind"] = "3d-model"
+            report["blender_outputs"] = [str(glb_path)]
+            report["model_conversion"] = conversion
+            report["note"] = "Static Roblox BaseParts converted from original RBXMX/RBXM to GLB. Geometry was reopened and checked; rigging, scripts, physics behavior and unsupported external MeshPart/Union geometry are not transferred."
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, ValueError) as exc:
+            report["asset_kind"] = "3d-conversion-failed"
+            report["error"] = f"Roblox model conversion failed: {exc}"
+            report["note"] = "Original RBXMX/RBXM payload is preserved; no Blender-ready model was produced."
     elif image_files and args.asset_kind == "auto":
         report["asset_kind"] = "image"
         report["image_files"] = [str(p) for p in image_files]
