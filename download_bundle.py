@@ -229,6 +229,31 @@ def assemble_avatar_from_bundle(bundle_id: str, details: dict, report: dict, out
     downloaded = {str(x.get("asset_id")): Path(x["file"]) for x in report.get("downloads", []) if x.get("file")}
     parts = {}
     source_assets = []
+    api_key = os.environ.get("ROBLOX_API_KEY", "")
+
+    def ensure_dependency(asset_id: str) -> Path | None:
+        """Fetch a dependency directly when binary RBXM reference scanning missed it."""
+        if not asset_id:
+            return None
+        existing = downloaded.get(asset_id)
+        if existing and existing.exists():
+            return existing
+        if not api_key:
+            raise RuntimeError("ROBLOX_API_KEY is unavailable while resolving MeshPart dependencies.")
+        payload, content_type, host = fetch_asset(asset_id, api_key)
+        if not payload:
+            raise RuntimeError(f"Roblox returned an empty dependency payload for asset {asset_id}.")
+        extension = detect_extension(payload, content_type)
+        path = out_dir / f"asset-{asset_id}{extension}"
+        path.write_bytes(payload)
+        downloaded[asset_id] = path
+        report.setdefault("downloads", []).append({
+            "asset_id": asset_id, "file": str(path), "bytes": len(payload),
+            "content_type": content_type, "host": host, "extension": extension,
+            "resolved_during_r15_assembly": True,
+        })
+        return path
+
     for item in details.get("items", []):
         if item.get("type") != "Asset" or not str(item.get("id", "")).isdigit():
             continue
@@ -255,6 +280,14 @@ def assemble_avatar_from_bundle(bundle_id: str, details: dict, report: dict, out
             mesh_id = metadata["mesh_id"]
             mesh_path = dependency_paths.get(mesh_id) or downloaded.get(mesh_id)
             if not mesh_path or not mesh_path.exists():
+                try:
+                    mesh_path = ensure_dependency(mesh_id)
+                except Exception as exc:
+                    raise RuntimeError(
+                        f"Could not download original mesh for {name}: MeshId={mesh_id or '(not parsed)'} "
+                        f"from source asset {item_id}: {exc}"
+                    ) from exc
+            if not mesh_path or not mesh_path.exists():
                 raise RuntimeError(
                     f"Missing original mesh dependency for {name}: MeshId={mesh_id or '(not parsed)'} "
                     f"from source asset {item_id}."
@@ -263,6 +296,8 @@ def assemble_avatar_from_bundle(bundle_id: str, details: dict, report: dict, out
                 raise RuntimeError(f"Mesh dependency for {name} is not a supported Roblox FileMesh: {mesh_path.name}")
             texture_id = metadata["texture_id"]
             texture_path = dependency_paths.get(texture_id) or downloaded.get(texture_id)
+            if texture_id and (not texture_path or not texture_path.exists()):
+                texture_path = ensure_dependency(texture_id)
             if texture_path and texture_path.suffix.lower() not in (".png", ".jpg", ".jpeg"):
                 texture_path = None
             if texture_id and texture_path is None:
