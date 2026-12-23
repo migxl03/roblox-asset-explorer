@@ -58,47 +58,89 @@ def cframe_matrix(value):
     return matrix
 
 
+def _vector3(value, default):
+    if isinstance(value, dict) and all(k in value for k in ("x", "y", "z")):
+        return [float(value["x"]), float(value["y"]), float(value["z"])]
+    if isinstance(value, (list, tuple)) and len(value) >= 3:
+        return [float(value[0]), float(value[1]), float(value[2])]
+    return list(default)
+
+
 def parse_rbxm_part(path: Path) -> dict:
-    """Read the MeshPart's local attachments and color from a Roblox binary model."""
+    """Read MeshPart/Part/SpecialMesh metadata and local rig attachments from RBXM."""
     from rbxm_parser import BinaryRbxmParser
     parser = BinaryRbxmParser.from_file(path)
     part_classes = ("MeshPart", "Part", "UnionOperation", "WedgePart", "CornerWedgePart", "TrussPart")
-    meshparts = [obj for obj in parser.objects if obj and obj.get("class_name") in part_classes]
-    if not meshparts:
+    candidates = [obj for obj in parser.objects if obj and obj.get("class_name") in part_classes]
+    specials = [obj for obj in parser.objects if obj and obj.get("class_name") == "SpecialMesh"]
+    owner = (sorted(candidates, key=lambda obj: (0 if obj.get("class_name") == "MeshPart" else 1))[0]
+             if candidates else (specials[0] if specials else None))
+    if owner is None:
         classes = sorted({obj.get("class_name") for obj in parser.objects if obj})
-        raise RuntimeError(f"No BasePart instance found in {path.name}; classes={classes}")
-    # Prefer MeshPart, then an ordinary Part that carries a SpecialMesh.
-    meshpart = sorted(meshparts, key=lambda obj: (0 if obj.get("class_name") == "MeshPart" else 1))[0]
-    props = meshpart.get("properties", {})
+        raise RuntimeError(f"No BasePart or SpecialMesh found in {path.name}; classes={classes}")
+    props = owner.get("properties", {})
+    special_props = specials[0].get("properties", {}) if specials else {}
     attachments = {}
+    # Normal Attachments store a CFrame. Classic head bundles can instead store
+    # attachment positions as Vector3Value objects named *RigAttachment.
     for obj in parser.objects:
-        if not obj or obj.get("class_name") != "Attachment" or obj.get("parent") is not meshpart:
+        if not obj:
             continue
         ap = obj.get("properties", {})
         name = ap.get("Name")
-        frame = cframe_matrix(ap.get("CFrame"))
-        if name and frame is not None:
-            attachments[str(name)] = frame
+        if not name:
+            continue
+        if obj.get("class_name") == "Attachment":
+            frame = cframe_matrix(ap.get("CFrame"))
+            if frame is not None:
+                attachments[str(name)] = frame
+        elif obj.get("class_name") == "Vector3Value" and ("Attachment" in str(name)):
+            point = _vector3(ap.get("Value"), None)
+            if point is not None:
+                frame = np.eye(4, dtype=np.float64)
+                frame[:3, 3] = point
+                attachments[str(name)] = frame
+
     color = props.get("Color3")
     if isinstance(color, dict) and all(k in color for k in ("r", "g", "b")):
         color = [float(color["r"]), float(color["g"]), float(color["b"]), 1.0]
     else:
         color = [0.78, 0.72, 0.64, 1.0]
     color = [max(0.0, min(1.0, x)) for x in color]
+    mesh_scale = _vector3(special_props.get("Scale"), [1.0, 1.0, 1.0])
+    mesh_offset = _vector3(special_props.get("Offset"), [0.0, 0.0, 0.0])
+    # If the classic head container exposes only a SpecialMesh and no explicit
+    # neck attachment value, Roblox's standard head neck point is 0.5 studs
+    # below the mesh origin.
+    if specials and "NeckRigAttachment" not in attachments:
+        fallback = np.eye(4, dtype=np.float64)
+        fallback[:3, 3] = [0.0, -0.5, 0.0]
+        attachments["NeckRigAttachment"] = fallback
     return {
-        "meshpart_name": props.get("Name", "MeshPart"),
+        "meshpart_name": props.get("Name", special_props.get("Name", "Mesh")),
         "meshpart_cframe": cframe_matrix(props.get("CFrame")),
         "attachments": attachments,
         "color": color,
-        "mesh_id": props.get("MeshId"),
+        "mesh_id": props.get("MeshId", special_props.get("MeshId")),
         "size": props.get("Size"),
-        "class_count": len(meshparts),
+        "mesh_scale": mesh_scale,
+        "mesh_offset": mesh_offset,
+        "class_count": len(candidates),
+        "special_mesh_count": len(specials),
+        "parsed_classes": sorted({obj.get("class_name") for obj in parser.objects if obj}),
     }
 
 
-def make_mesh_from_file(mesh_path: Path, texture_path: Path | None, color) -> trimesh.Trimesh:
+def make_mesh_from_file(mesh_path: Path, texture_path: Path | None, color, mesh_scale=None, mesh_offset=None) -> trimesh.Trimesh:
     """Create a textured or solid-color mesh from a Roblox FileMesh dependency."""
     version, pos, normals, uv, faces, _lods, _metadata = parse_mesh(mesh_path)
+    scale = np.asarray(mesh_scale or [1.0, 1.0, 1.0], dtype=np.float64)
+    offset = np.asarray(mesh_offset or [0.0, 0.0, 0.0], dtype=np.float64)
+    pos = pos * scale + offset
+    if normals is not None:
+        normals = normals / np.where(np.abs(scale) < 1e-9, 1.0, scale)
+        lengths = np.linalg.norm(normals, axis=1, keepdims=True)
+        normals = normals / np.where(lengths < 1e-9, 1.0, lengths)
     if texture_path and texture_path.exists():
         image = Image.open(texture_path).convert("RGBA")
         material = trimesh.visual.material.PBRMaterial(
@@ -166,7 +208,7 @@ def assemble_avatar_from_bundle(bundle_id: str, details: dict, report: dict, out
         metadata = parse_rbxm_part(root_path)
         mesh_path = mesh_candidates[0]
         texture_path = image_candidates[0] if image_candidates else None
-        mesh = make_mesh_from_file(mesh_path, texture_path, metadata["color"])
+        mesh = make_mesh_from_file(mesh_path, texture_path, metadata["color"], metadata.get("mesh_scale"), metadata.get("mesh_offset"))
         parts[role] = {
             "mesh": mesh,
             "metadata": metadata,
