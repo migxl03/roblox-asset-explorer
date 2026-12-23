@@ -21,9 +21,6 @@ on:
           - shirts
           - pants
           - tshirts
-  push:
-    paths:
-      - ".github/workflows/clothing.yml"
 
 permissions:
   contents: read
