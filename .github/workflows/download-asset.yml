@@ -6,7 +6,7 @@ on:
       search_all:
         description: "Search and download one top catalog match for each of the 29 visual descriptions"
         required: true
-        default: true
+        default: false
         type: boolean
       asset_ids:
         description: "Optional explicit batch: one Roblox asset ID per line (used when search_all is false)"
@@ -24,9 +24,11 @@ on:
         default: ""
         type: string
       bundle_ids:
-        description: "Multiple Roblox bundle IDs, one per line (e.g. 238 and 239)"
+        description: "Man and Woman official bundles (238 and 239), one per line"
         required: false
-        default: ""
+        default: |
+          238
+          239
         type: string
       share_url:
         description: "Roblox Marketplace asset or bundle URL (optional)"
