@@ -50,5 +50,15 @@ class DownloadDependencyTests(unittest.TestCase):
         self.assertEqual(detect_extension(b"", "application/octet-stream"), ".asset")
 
 
+    def test_detects_webp_image_by_signature_and_content_type(self):
+        self.assertEqual(detect_extension(b"RIFF" + b"\x00\x00\x00\x00" + b"WEBPpayload", "application/octet-stream"), ".webp")
+        self.assertEqual(detect_extension(b"opaque image bytes", "image/webp"), ".webp")
+
+    def test_detects_bom_prefixed_xml_as_rbxmx(self):
+        payload = b"\xef\xbb\xbf<?xml version='1.0'?><roblox version='4'/>"
+        self.assertEqual(detect_extension(payload, "application/octet-stream"), ".rbxmx")
+
+
+
 if __name__ == "__main__":
     unittest.main()
