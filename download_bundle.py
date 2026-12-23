@@ -13,13 +13,45 @@ from download_asset import fetch_asset, detect_extension
 CATALOG = "https://catalog.roblox.com/v1/bundles"
 
 def bundle_details(bundle_id: str) -> dict:
-    r=requests.get(f"{CATALOG}/{bundle_id}/details",headers={"User-Agent":"Mozilla/5.0","Accept":"application/json"},timeout=45)
-    if not r.ok:
-        raise RuntimeError(f"Bundle details HTTP {r.status_code}: {r.text[:500]}")
-    data=r.json()
-    if not isinstance(data,dict) or not isinstance(data.get("items"),list):
-        raise RuntimeError("Unexpected bundle response: items[] is missing.")
-    return data
+    """Fetch bundle metadata with bounded retry for Roblox throttling/outages."""
+    if not str(bundle_id).isdigit():
+        raise ValueError(f"Invalid Roblox bundle ID: {bundle_id!r}")
+    url = f"{CATALOG}/{bundle_id}/details"
+    headers = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
+    response = None
+    for attempt in range(5):
+        try:
+            response = requests.get(url, headers=headers, timeout=45)
+        except requests.RequestException:
+            if attempt == 4:
+                raise
+            delay = min(16.0, 2.0 ** attempt)
+            print(f"Bundle API network error; retry {attempt + 1}/5 in {delay:.0f}s.", file=sys.stderr)
+            import time
+            time.sleep(delay)
+            continue
+        if response.status_code == 429 or 500 <= response.status_code < 600:
+            if attempt == 4:
+                response.raise_for_status()
+            retry_after = response.headers.get("Retry-After", "")
+            try:
+                delay = min(30.0, max(1.0, float(retry_after)))
+            except (TypeError, ValueError):
+                delay = min(16.0, 2.0 ** attempt)
+            print(f"Bundle API HTTP {response.status_code}; retry {attempt + 1}/5 in {delay:.0f}s.", file=sys.stderr)
+            import time
+            time.sleep(delay)
+            continue
+        if not response.ok:
+            raise RuntimeError(f"Bundle details HTTP {response.status_code}: {response.text[:500]}")
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise RuntimeError("Bundle details endpoint returned invalid JSON.") from exc
+        if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+            raise RuntimeError("Unexpected bundle response: items[] is missing.")
+        return data
+    raise RuntimeError(f"Bundle details request failed after retries: HTTP {getattr(response, 'status_code', 'unknown')}")
 
 def refs_in(data: bytes) -> list[str]:
     pats=(rb"rbxassetid://([0-9]+)",rb"(?:https?://)?(?:www\\.)?roblox\\.com/asset/\\?id=([0-9]+)")
