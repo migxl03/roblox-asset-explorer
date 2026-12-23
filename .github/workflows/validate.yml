@@ -132,3 +132,26 @@ jobs:
           path: downloads/
           if-no-files-found: warn
           retention-days: 7
+
+
+  blender-integration:
+    needs: model-integration
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download validated model exports
+        uses: actions/download-artifact@v4
+        with:
+          name: real-roblox-model-integration
+          path: models/
+      - name: Install Blender
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y blender
+          blender --version
+      - name: Import both models in Blender headless mode
+        run: |
+          set -euo pipefail
+          blender --background --factory-startup --python validate_blender_glb.py -- models/5057028564/roblox-model-5057028564.glb
+          blender --background --factory-startup --python validate_blender_glb.py -- models/104517099/roblox-model-104517099.glb
