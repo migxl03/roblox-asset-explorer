@@ -3,6 +3,7 @@
 from __future__ import annotations
 import json, os, re, shutil, subprocess, sys, time
 from pathlib import Path
+from download_batch import rebase_download_paths
 from urllib.parse import urlencode
 import requests
 
@@ -172,6 +173,18 @@ def main():
                 if good:
                     if dest.exists(): shutil.rmtree(dest)
                     shutil.copytree(src,dest)
+                    # The per-candidate process writes paths relative to its
+                    # isolated downloads/ folder; rebase them to the final
+                    # descriptive downloads/<query>/ directory.
+                    for report_file in dest.rglob("*.json"):
+                        try:
+                            payload = json.loads(report_file.read_text(encoding="utf-8"))
+                            report_file.write_text(
+                                json.dumps(rebase_download_paths(payload, dest.name), ensure_ascii=False, indent=2),
+                                encoding="utf-8",
+                            )
+                        except (OSError, json.JSONDecodeError):
+                            continue
                     used.add(aid)
                     row.update({"status":"downloaded","asset_id":aid,"catalog_name":title,"relevance":score,"asset_kind":report.get("asset_kind"),"blender_files":[p.name for p in dest.rglob("*") if p.is_file() and p.suffix.lower() in (".glb",".gltf",".fbx",".obj",".stl",".ply",".dae",".usd",".usda",".usdc",".blend")]})
                     print(f"  -> READY {aid} | {title}",flush=True)
