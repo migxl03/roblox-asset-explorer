@@ -65,31 +65,84 @@ def _parse_v2_v3(data, version):
     return version,pos[used],normals[used],uv[used],remap[faces],lods,{"draco_decoded":False,"chunk_names":[],"skinning_chunk_present":False,"facs_chunk_present":False,"rigging_preserved":False,"uv_attribute_present":True,"normals_attribute_present":True}
 
 def parse_mesh(path):
-    data=path.read_bytes(); nl=data.find(b"\n")
-    if nl<0: raise ValueError("Missing Roblox mesh header")
-    header=data[:nl].decode("utf-8-sig",errors="replace").strip()
-    m=re.match(r"^(version\s+[0-9]+\.[0-9]+)",header,re.I)
-    if not m: raise ValueError(f"Unsupported mesh header: {header!r}")
-    version=m.group(1).lower()
-    if version in ("version 1.00","version 1.01"): return _parse_v1(data,version)
-    if version in ("version 2.00","version 3.00","version 3.01"): return _parse_v2_v3(data,version)
-    if version=="version 7.00": return _parse_v7(data)
-    if version not in ("version 4.00","version 4.01"): raise ValueError(f"Unsupported {version}")
-    off=nl+1; hs,lod_type,nv,nf,nlod,nb=struct.unpack_from("<HHIIHH",data,off)
-    if hs<24 or not nv or not nf or nlod<2: raise ValueError("Invalid v4 mesh header")
-    if nb: raise ValueError(f"Skinned v4 mesh with {nb} bones is not supported")
-    vo=off+hs; fo=vo+nv*40; lo=fo+nf*12
-    if lo+nlod*4>len(data): raise ValueError("Truncated v4 mesh")
-    v=np.ndarray((nv,8),dtype="<f4",buffer=data,offset=vo,strides=(40,4)).copy()
-    faces=np.frombuffer(data,dtype="<u4",count=nf*3,offset=fo).reshape((-1,3)).copy()
-    lods=np.frombuffer(data,dtype="<u4",count=nlod,offset=lo).copy()
-    if lods[0]!=0 or lods[1]<=0 or lods[1]>nf: raise ValueError("Invalid LOD offsets")
-    faces=faces[int(lods[0]):int(lods[1])]
-    if not faces.size or faces.max()>=nv: raise ValueError("Invalid face indices")
-    used=np.unique(faces); remap=np.full(nv,-1,dtype=np.int64); remap[used]=np.arange(len(used))
-    v=v[used]; faces=remap[faces]
-    if not np.isfinite(v).all(): raise ValueError("Non-finite mesh values")
-    return version,v[:,:3],v[:,3:6],v[:,6:8],faces,lods.tolist(),{"draco_decoded":False,"chunk_names":[],"skinning_chunk_present":False,"facs_chunk_present":False,"rigging_preserved":False,"uv_attribute_present":True,"normals_attribute_present":True}
+    path = Path(path)
+    data = path.read_bytes()
+    nl = data.find(b"\n")
+    if nl < 0:
+        raise ValueError("Missing Roblox mesh header")
+    header = data[:nl].decode("utf-8-sig", errors="replace").strip()
+    match = re.match(r"^(version\s+[0-9]+\.[0-9]+)", header, re.I)
+    if not match:
+        raise ValueError(f"Unsupported mesh header: {header!r}")
+    version = match.group(1).lower()
+    if version in ("version 1.00", "version 1.01"):
+        parsed = _parse_v1(data, version)
+    elif version in ("version 2.00", "version 3.00", "version 3.01"):
+        parsed = _parse_v2_v3(data, version)
+    elif version == "version 7.00":
+        parsed = _parse_v7(data)
+    elif version in ("version 4.00", "version 4.01"):
+        off = nl + 1
+        hs, lod_type, nv, nf, nlod, nb = struct.unpack_from("<HHIIHH", data, off)
+        if hs < 24 or not nv or not nf or nlod < 2:
+            raise ValueError("Invalid v4 mesh header")
+        if nb:
+            raise ValueError(f"Skinned v4 mesh with {nb} bones is not supported")
+        vo = off + hs
+        fo = vo + nv * 40
+        lo = fo + nf * 12
+        if lo + nlod * 4 > len(data):
+            raise ValueError("Truncated v4 mesh")
+        vertices = np.ndarray((nv, 8), dtype="<f4", buffer=data, offset=vo, strides=(40, 4)).copy()
+        faces = np.frombuffer(data, dtype="<u4", count=nf * 3, offset=fo).reshape((-1, 3)).copy()
+        lods = np.frombuffer(data, dtype="<u4", count=nlod, offset=lo).copy()
+        if lods[0] != 0 or lods[1] <= 0 or lods[1] > nf:
+            raise ValueError("Invalid LOD offsets")
+        faces = faces[int(lods[0]):int(lods[1])]
+        if not faces.size or faces.max() >= nv:
+            raise ValueError("Invalid face indices")
+        used = np.unique(faces)
+        remap = np.full(nv, -1, dtype=np.int64)
+        remap[used] = np.arange(len(used))
+        vertices = vertices[used]
+        faces = remap[faces]
+        parsed = (
+            version, vertices[:, :3], vertices[:, 3:6], vertices[:, 6:8],
+            faces, lods.tolist(),
+            {"draco_decoded": False, "chunk_names": [], "skinning_chunk_present": False,
+             "facs_chunk_present": False, "rigging_preserved": False,
+             "uv_attribute_present": True, "normals_attribute_present": True},
+        )
+    else:
+        raise ValueError(f"Unsupported {version}")
+
+    parsed_version, positions, normals, uv, faces, lods, metadata = parsed
+    positions = np.asarray(positions, dtype=np.float32)
+    normals = np.asarray(normals, dtype=np.float32) if normals is not None else None
+    uv = np.asarray(uv, dtype=np.float32) if uv is not None else None
+    faces = np.asarray(faces, dtype=np.int64)
+
+    if positions.ndim != 2 or positions.shape[1] != 3 or len(positions) == 0:
+        raise ValueError("Invalid or empty vertex positions")
+    if faces.ndim != 2 or faces.shape[1] != 3 or len(faces) == 0:
+        raise ValueError("Invalid or empty triangle indices")
+    if not np.isfinite(positions).all():
+        raise ValueError("Mesh positions contain NaN or infinite values")
+    if faces.min() < 0 or faces.max() >= len(positions):
+        raise ValueError("Mesh face index is outside the vertex array")
+    if uv is None or uv.shape != (len(positions), 2):
+        raise ValueError("Invalid or missing mesh UV coordinates")
+    if not np.isfinite(uv).all():
+        raise ValueError("Mesh UV coordinates contain NaN or infinite values")
+    if normals is None or normals.shape != positions.shape or not np.isfinite(normals).all():
+        normals = np.asarray(
+            trimesh.Trimesh(vertices=positions, faces=faces, process=False).vertex_normals,
+            dtype=np.float32,
+        )
+        metadata = {**metadata, "normals_recomputed_due_to_invalid_data": True}
+    if normals.shape != positions.shape or not np.isfinite(normals).all():
+        raise ValueError("Mesh normals could not be validated or recomputed")
+    return parsed_version, positions, normals, uv, faces, list(lods), metadata
 
 def main():
     p=argparse.ArgumentParser(); p.add_argument("--mesh",type=Path,required=True); p.add_argument("--texture",type=Path); p.add_argument("--color",default="#B0B0B0"); p.add_argument("--out-dir",type=Path,required=True); p.add_argument("--name",default="roblox-accessory")
