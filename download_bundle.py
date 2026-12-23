@@ -179,13 +179,21 @@ def parse_r15_meshparts(path: Path) -> list[dict]:
     from rbxm_parser import BinaryRbxmParser
     parser = BinaryRbxmParser.from_file(path)
     result = []
-    for obj in parser.objects:
-        if not obj or obj.get("class_name") != "MeshPart":
+    seen = set()
+
+    def folder_rank(obj):
+        # Body RBXMs repeat each part in R15ArtistIntent and R15Fixed; prefer the former.
+        folder = (obj.get("parent") or {}).get("properties", {}).get("Name")
+        return {"R15ArtistIntent": 0, "R15Fixed": 1}.get(folder, 2)
+
+    for obj in sorted((o for o in parser.objects if o), key=folder_rank):
+        if obj.get("class_name") != "MeshPart":
             continue
         props = obj.get("properties", {})
         name = str(props.get("Name") or "").strip()
-        if not name:
+        if not name or name in seen:
             continue
+        seen.add(name)
         attachments = {}
         for child in obj.get("children", []):
             if not child or child.get("class_name") != "Attachment":
@@ -205,11 +213,27 @@ def parse_r15_meshparts(path: Path) -> list[dict]:
             "mesh_id": _asset_ref_id(props.get("MeshId")),
             "texture_id": _asset_ref_id(props.get("TextureID")),
             "cframe": cframe_matrix(props.get("CFrame")),
-            "size": _vector3(props.get("Size"), [1.0, 1.0, 1.0]),
+            "size": _vector3(props.get("size") or props.get("Size"), [1.0, 1.0, 1.0]),
             "color": color,
             "attachments": attachments,
             "referent": obj.get("referent"),
         })
+    # Classic heads are a bare SpecialMesh with Vector3Value attachments, not a MeshPart.
+    special = next((o for o in parser.objects if o and o.get("class_name") == "SpecialMesh"), None)
+    if not result and special:
+        head = parse_rbxm_part(path)
+        if any(o and o.get("class_name") == "Vector3Value"
+               and o.get("properties", {}).get("Name") == "NeckRigAttachment" for o in parser.objects):
+            result.append({
+                "name": "Head",
+                "mesh_id": _asset_ref_id(special["properties"].get("MeshId")),
+                "texture_id": _asset_ref_id(special["properties"].get("TextureId")),
+                "cframe": None,
+                "size": None,
+                "color": head["color"],
+                "attachments": head["attachments"],
+                "referent": special.get("referent"),
+            })
     return result
 
 
