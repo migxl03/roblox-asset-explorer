@@ -1,4 +1,5 @@
 name: Validate Roblox converters
+# R15 integration now resolves MeshId/TextureID dependencies directly during assembly.
 
 on:
   push:
