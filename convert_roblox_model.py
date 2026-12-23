@@ -87,7 +87,7 @@ def binary_export(src,out):
   m=make(cls,{"Size":p.get("Size") or p.get("size")},cp);m.apply_transform(frame(p.get("CFrame")))
   rgb=color(p);alpha=1-float(p.get("Transparency") or 0);rgba=[int(max(0,min(1,x))*255) for x in rgb]+[int(alpha*255)]
   m.visual=trimesh.visual.ColorVisuals(mesh=m,vertex_colors=np.tile(rgba,(len(m.vertices),1)))
-  key=f'{p.get("Name',cls)}_{len(scene.geometry)}';scene.add_geometry(m,geom_name=key,node_name=key);classes[cls]=classes.get(cls,0)+1
+  key=f'{p.get("Name",cls)}_{len(scene.geometry)}';scene.add_geometry(m,geom_name=key,node_name=key);classes[cls]=classes.get(cls,0)+1
  if not scene.geometry:raise RuntimeError("No supported visible BaseParts in RBXM.")
  scene.export(out,file_type="glb");check=trimesh.load(out,force="scene")
  if len(check.geometry)!=len(scene.geometry):raise RuntimeError("GLB validation failed")
