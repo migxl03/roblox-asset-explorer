@@ -148,10 +148,15 @@ jobs:
       - name: Install Blender
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y blender
+          sudo apt-get install --no-install-recommends -y blender python3-numpy
           blender --version
+          blender --background --factory-startup --python-expr "import numpy; print('BLENDER_NUMPY=' + numpy.__version__)"
       - name: Import both models in Blender headless mode
         run: |
           set -euo pipefail
-          blender --background --factory-startup --python validate_blender_glb.py -- models/5057028564/roblox-model-5057028564.glb
-          blender --background --factory-startup --python validate_blender_glb.py -- models/104517099/roblox-model-104517099.glb
+          for model in models/5057028564/roblox-model-5057028564.glb models/104517099/roblox-model-104517099.glb; do
+            rm -f "$model.blender-validation.json"
+            blender --background --factory-startup --python-exit-code 1 --python validate_blender_glb.py -- "$model"
+            test -s "$model.blender-validation.json"
+            cat "$model.blender-validation.json"
+          done
