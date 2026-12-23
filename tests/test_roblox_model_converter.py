@@ -41,6 +41,18 @@ class XmlModelConversionTests(unittest.TestCase):
             self.assertEqual(len(reopened.geometry), 2)
             self.assertGreater(report["triangles"], 0)
 
+
+    def test_bom_prefixed_rbxmx_is_parsed_as_xml(self):
+        xml = '<roblox version="4">' + xml_part("Part", "BOMBox") + '</roblox>'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, output = root / "bom-model.rbxmx", root / "bom-model.glb"
+            source.write_bytes(b"\xef\xbb\xbf" + xml.encode("utf-8"))
+            report = converter.convert_model(source, output, root)
+            self.assertEqual(report["source_format"], "RBXMX")
+            self.assertEqual(report["geometry_count"], 1)
+            self.assertEqual(report["conversion_status"], "complete")
+
     def test_unsupported_meshpart_is_reported_not_replaced_by_cube(self):
         xml = '<roblox version="4">' + xml_part("Part", "Visible") + xml_part("MeshPart", "MissingMesh") + '</roblox>'
         with tempfile.TemporaryDirectory() as tmp:
