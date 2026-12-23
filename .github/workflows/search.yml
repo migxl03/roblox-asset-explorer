@@ -45,11 +45,14 @@ jobs:
       - name: Search Creator Store
         env:
           ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
-        run: >-
-          python search.py
-          --query "${{ inputs.query }}"
-          --category "${{ inputs.category }}"
-          --limit "${{ inputs.limit }}"
+          ROBLOX_SEARCH_QUERY: ${{ inputs.query }}
+          ROBLOX_SEARCH_CATEGORY: ${{ inputs.category }}
+          ROBLOX_SEARCH_LIMIT: ${{ inputs.limit }}
+        run: |
+          python search.py \
+            --query "$ROBLOX_SEARCH_QUERY" \
+            --category "$ROBLOX_SEARCH_CATEGORY" \
+            --limit "$ROBLOX_SEARCH_LIMIT"
       - name: Upload results
         uses: actions/upload-artifact@v4
         with:
