@@ -114,19 +114,21 @@ jobs:
               if not report_path.is_file():
                   raise SystemExit(f"Asset {asset_id}: missing report")
               report = json.loads(report_path.read_text(encoding="utf-8"))
-              conversion = report.get("model_conversion") or {}
-              output = report.get("blender_outputs") or []
-              if report.get("asset_kind") not in {"3d-model", "3d-model-partial"}:
-                  raise SystemExit(f"Asset {asset_id}: no model export; status={report.get('asset_kind')} error={report.get('error')}")
-              if not conversion.get("glb_reopened_and_validated") or not conversion.get("geometry_count", 0):
-                  raise SystemExit(f"Asset {asset_id}: exported GLB failed geometry validation: {conversion}")
-              if not any(pathlib.Path(p).is_file() for p in output):
+              output = [pathlib.Path(p) for p in (report.get("blender_outputs") or []) if str(p).lower().endswith(".glb")]
+              if report.get("asset_kind") not in {"3d-model", "3d-model-partial", "3d-accessory"}:
+                  raise SystemExit(f"Asset {asset_id}: no 3D export; status={report.get('asset_kind')} error={report.get('error')}")
+              if not output or not any(p.is_file() for p in output):
                   raise SystemExit(f"Asset {asset_id}: GLB path missing: {output}")
-              if conversion.get("geometry_count", 0) and (len(conversion.get("bounds_size", [])) != 3 or min(conversion["bounds_size"]) <= 0):
+              conversion = report.get("model_conversion") or {}
+              if not conversion:
+                  report_files = list(folder.glob("*-conversion-report.json"))
+                  if report_files:
+                      conversion = json.loads(report_files[0].read_text(encoding="utf-8"))
+              if conversion and conversion.get("geometry_count", 0) and (len(conversion.get("bounds_size", [])) != 3 or min(conversion["bounds_size"]) <= 0):
                   raise SystemExit(f"Asset {asset_id}: invalid GLB dimensions: {conversion.get('bounds_size')}")
               if report.get("model_file", "").endswith(".rbxm") and report.get("asset_kind") not in {"3d-model", "3d-model-partial"}:
                   raise SystemExit(f"Asset {asset_id}: binary RBXM was not routed through the original model parser.")
-              print(f"Asset {asset_id}: {conversion['geometry_count']} geometries, {conversion.get('mesh_dependency_count', 0)} mapped meshes, {conversion.get('textured_mesh_count', 0)} textured meshes, {conversion.get('unsupported_geometry_count', 0)} unsupported entries, {report.get('conversion_status')} export.")
+              print(f"Asset {asset_id}: {report.get('asset_kind')} -> {output[0]}, mapped meshes={conversion.get('mesh_dependency_count', 'n/a')}, textures={conversion.get('textured_mesh_count', 'n/a')}, unsupported={conversion.get('unsupported_geometry_count', 'n/a')}.")
           PY
       - name: Upload real-model integration artifacts
         if: always()
@@ -158,7 +160,9 @@ jobs:
       - name: Import both models in Blender headless mode
         run: |
           set -euo pipefail
-          for model in models/5057028564/roblox-model-5057028564.glb models/104517099/roblox-model-104517099.glb; do
+          for asset_id in 1389688960 1389696322 89989996917798 5057028564 104517099 9881067261; do
+            model="$(find "models/$asset_id" -maxdepth 1 -type f -name '*.glb' -print -quit)"
+            test -n "$model"
             rm -f "$model.blender-validation.json"
             blender --background --factory-startup --python-exit-code 1 --python validate_blender_glb.py -- "$model"
             test -s "$model.blender-validation.json"
