@@ -102,12 +102,12 @@ jobs:
           ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
         run: |
           set -euo pipefail
-          python download_batch.py --ids "5057028564,104517099" --asset-kind auto
+          python download_batch.py --ids "1389688960,1389696322,89989996917798,5057028564,104517099,9881067261" --asset-kind auto
       - name: Verify both model exports
         run: |
           python - <<'PY'
           import json, pathlib
-          expected = ["5057028564", "104517099"]
+          expected = ["1389688960", "1389696322", "89989996917798", "5057028564", "104517099", "9881067261"]
           for asset_id in expected:
               folder = pathlib.Path("downloads") / asset_id
               report_path = folder / f"asset-{asset_id}-report.json"
@@ -122,13 +122,17 @@ jobs:
                   raise SystemExit(f"Asset {asset_id}: exported GLB failed geometry validation: {conversion}")
               if not any(pathlib.Path(p).is_file() for p in output):
                   raise SystemExit(f"Asset {asset_id}: GLB path missing: {output}")
-              print(f"Asset {asset_id}: {conversion['geometry_count']} geometries, {conversion.get('unsupported_geometry_count', 0)} unsupported entries, {report.get('conversion_status')} export.")
+              if conversion.get("geometry_count", 0) and (len(conversion.get("bounds_size", [])) != 3 or min(conversion["bounds_size"]) <= 0):
+                  raise SystemExit(f"Asset {asset_id}: invalid GLB dimensions: {conversion.get('bounds_size')}")
+              if report.get("model_file", "").endswith(".rbxm") and report.get("asset_kind") not in {"3d-model", "3d-model-partial"}:
+                  raise SystemExit(f"Asset {asset_id}: binary RBXM was not routed through the original model parser.")
+              print(f"Asset {asset_id}: {conversion['geometry_count']} geometries, {conversion.get('mesh_dependency_count', 0)} mapped meshes, {conversion.get('textured_mesh_count', 0)} textured meshes, {conversion.get('unsupported_geometry_count', 0)} unsupported entries, {report.get('conversion_status')} export.")
           PY
       - name: Upload real-model integration artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: real-roblox-model-integration
+          name: six-real-roblox-model-integration
           path: downloads/
           if-no-files-found: warn
           retention-days: 7
@@ -143,7 +147,7 @@ jobs:
       - name: Download validated model exports
         uses: actions/download-artifact@v4
         with:
-          name: real-roblox-model-integration
+          name: six-real-roblox-model-integration
           path: models/
       - name: Install Blender
         run: |
