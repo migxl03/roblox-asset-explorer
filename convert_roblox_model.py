@@ -346,7 +346,9 @@ def convert_model(source: Path, output: Path, dependency_dir: Path) -> dict[str,
     if bounds.shape != (2, 3) or not np.isfinite(bounds).all():
         raise RuntimeError("GLB validation failed: invalid scene bounds")
     extents = bounds[1] - bounds[0]
-    if np.any(extents <= 1e-8):
+    # Planar meshes are valid (for example thin signs or decals); only a
+    # point/line-like scene is degenerate for this static-model exporter.
+    if int(np.count_nonzero(extents > 1e-8)) < 2:
         raise RuntimeError(f"GLB validation failed: degenerate scene bounds {extents.tolist()}")
     report = {
         "source_format": "RBXMX" if is_xml else "RBXM",
