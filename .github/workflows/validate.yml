@@ -130,6 +130,20 @@ jobs:
                   raise SystemExit(f"Asset {asset_id}: binary RBXM was not routed through the original model parser.")
               print(f"Asset {asset_id}: {report.get('asset_kind')} -> {output[0]}, mapped meshes={conversion.get('mesh_dependency_count', 'n/a')}, textures={conversion.get('textured_mesh_count', 'n/a')}, unsupported={conversion.get('unsupported_geometry_count', 'n/a')}.")
           PY
+      - name: Validate all GLBs without Blender
+        run: |
+          set -euo pipefail
+          files=()
+          for asset_id in 1389688960 1389696322 89989996917798 5057028564 104517099 9881067261; do
+            mapfile -t found < <(find "downloads/$asset_id" -maxdepth 1 -type f -name '*.glb' -print)
+            if [ "${#found[@]}" -ne 1 ]; then
+              echo "Asset $asset_id: expected exactly one GLB, found ${#found[@]}"
+              exit 1
+            fi
+            files+=("${found[0]}")
+          done
+          python validate_glb.py "${files[@]}" --report downloads/glb-validation.json
+
       - name: Upload real-model integration artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -139,32 +153,3 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-
-  blender-integration:
-    needs: model-integration
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Download validated model exports
-        uses: actions/download-artifact@v4
-        with:
-          name: six-real-roblox-model-integration
-          path: models/
-      - name: Install Blender
-        run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y blender python3-numpy
-          blender --version
-          blender --background --factory-startup --python-expr "import numpy; print('BLENDER_NUMPY=' + numpy.__version__)"
-      - name: Import both models in Blender headless mode
-        run: |
-          set -euo pipefail
-          for asset_id in 1389688960 1389696322 89989996917798 5057028564 104517099 9881067261; do
-            model="$(find "models/$asset_id" -maxdepth 1 -type f -name '*.glb' -print -quit)"
-            test -n "$model"
-            rm -f "$model.blender-validation.json"
-            blender --background --factory-startup --python-exit-code 1 --python validate_blender_glb.py -- "$model"
-            test -s "$model.blender-validation.json"
-            cat "$model.blender-validation.json"
-          done
