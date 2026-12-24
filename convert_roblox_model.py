@@ -302,8 +302,13 @@ def convert_model(source: Path, output: Path, dependency_dir: Path) -> dict[str,
                 offset = _vec(child_props.get("Offset"), (0,0,0)) if child else np.zeros(3)
                 mesh = _file_mesh(mesh_path, texture_path, rgba, scale=scale, offset=offset)
                 dependency_used.append({
-                    "mesh_id": mesh_id, "mesh_file": str(mesh_path),
-                    "texture_id": texture_id, "texture_file": str(texture_path) if texture_path else "",
+                    "part_name": name,
+                    "part_class": cls,
+                    "mesh_id": mesh_id,
+                    "mesh_file": str(mesh_path),
+                    "texture_id": texture_id,
+                    "texture_file": str(texture_path) if texture_path else "",
+                    "texture_applied": texture_path is not None,
                 })
             elif cls in {"Part", "WedgePart", "CornerWedgePart", "Seat", "SpawnLocation"}:
                 mesh = _primitive(cls, props, child)
@@ -337,17 +342,28 @@ def convert_model(source: Path, output: Path, dependency_dir: Path) -> dict[str,
     face_count = sum(len(geometry.faces) for geometry in reopened.geometry.values())
     if vertex_count <= 0 or face_count <= 0:
         raise RuntimeError("GLB validation failed: no vertices or triangle faces")
+    bounds = np.asarray(reopened.bounds, dtype=np.float64)
+    if bounds.shape != (2, 3) or not np.isfinite(bounds).all():
+        raise RuntimeError("GLB validation failed: invalid scene bounds")
+    extents = bounds[1] - bounds[0]
+    if np.any(extents <= 1e-8):
+        raise RuntimeError(f"GLB validation failed: degenerate scene bounds {extents.tolist()}")
     report = {
         "source_format": "RBXMX" if is_xml else "RBXM",
         "source_file": source.name,
         "geometry_count": len(reopened.geometry),
         "vertices": vertex_count,
         "triangles": face_count,
+        "bounds_min": bounds[0].tolist(),
+        "bounds_max": bounds[1].tolist(),
+        "bounds_size": extents.tolist(),
         "exported_classes": dict(exported),
         "invisible_parts_skipped": skipped_invisible,
         "unsupported_geometry_count": len(unsupported),
         "unsupported_geometry": unsupported,
         "dependencies_used": dependency_used,
+        "mesh_dependency_count": len(dependency_used),
+        "textured_mesh_count": sum(bool(item.get("texture_applied")) for item in dependency_used),
         "conversion_status": "partial" if unsupported else "complete",
         "glb_reopened_and_validated": True,
         "validation_method": "trimesh file-level validation; Blender application not launched",
