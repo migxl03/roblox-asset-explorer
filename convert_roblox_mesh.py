@@ -39,8 +39,8 @@ def _parse_v7_lods(payload, triangle_count):
         raise ValueError(
             f"LODS final offset {offsets[-1]} does not match Draco triangle count {triangle_count}"
         )
-    if any(left >= right for left, right in zip(offsets, offsets[1:])):
-        raise ValueError(f"LODS offsets must be strictly increasing; got {offsets}")
+    if any(left > right for left, right in zip(offsets, offsets[1:])) or offsets[0] == offsets[1]:
+        raise ValueError(f"LODS offsets must be non-decreasing and LOD0 non-empty; got {offsets}")
 
     return offsets, {
         "lods_present": True,
