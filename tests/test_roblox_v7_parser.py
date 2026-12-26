@@ -79,6 +79,13 @@ class RobloxV7ParserTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "final offset"):
             convert_roblox_mesh._parse_v7_lods(payload, 4)
 
+    def test_empty_lod_table_falls_back_to_full_decoded_mesh(self):
+        payload = struct.pack("<HBI", 4, 1, 6) + struct.pack("<6I", 0, 0, 0, 0, 0, 0)
+        offsets, metadata = convert_roblox_mesh._parse_v7_lods(payload, 3104)
+        self.assertEqual(offsets, [0, 3104])
+        self.assertFalse(metadata["lods_present"])
+        self.assertTrue(metadata["lods_empty_fallback"])
+
     def test_rejects_truncated_chunk(self):
         malformed = b"version 7.00\n" + b"COREMESH" + struct.pack("<II", 2, 100) + b"short"
         with self.assertRaisesRegex(ValueError, "Truncated COREMESH"):
