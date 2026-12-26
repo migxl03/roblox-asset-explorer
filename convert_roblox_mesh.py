@@ -6,36 +6,138 @@ import numpy as np
 import trimesh
 from PIL import Image
 
+def _parse_v7_lods(payload, triangle_count):
+    """Read the v7 LODS v1 chunk and return cumulative face-range offsets.
+
+    Layout (little endian): uint16 lodType, uint8 numHighQualityLODs,
+    uint32 numLodOffsets, then numLodOffsets uint32 face offsets. Consecutive
+    offsets delimit each LOD in the single Draco face buffer.
+    """
+    if payload is None:
+        return [0, triangle_count], {
+            "lods_present": False,
+            "lod_type": None,
+            "high_quality_lod_count": 0,
+        }
+    if len(payload) < 7:
+        raise ValueError("Truncated LODS v1 header")
+
+    lod_type, high_quality_count, offset_count = struct.unpack_from("<HBI", payload, 0)
+    if offset_count < 2:
+        raise ValueError(f"LODS must contain at least two face offsets; got {offset_count}")
+    expected_size = 7 + offset_count * 4
+    if len(payload) != expected_size:
+        raise ValueError(
+            f"LODS size mismatch: header declares {offset_count} offsets "
+            f"({expected_size} bytes), chunk contains {len(payload)} bytes"
+        )
+
+    offsets = np.frombuffer(payload, dtype="<u4", count=offset_count, offset=7).astype(np.int64).tolist()
+    if offsets[0] != 0:
+        raise ValueError(f"LODS must start at face offset 0; got {offsets[0]}")
+    if offsets[-1] != triangle_count:
+        raise ValueError(
+            f"LODS final offset {offsets[-1]} does not match Draco triangle count {triangle_count}"
+        )
+    if any(left > right for left, right in zip(offsets, offsets[1:])) or offsets[0] == offsets[1]:
+        raise ValueError(f"LODS offsets must be non-decreasing and LOD0 non-empty; got {offsets}")
+
+    return offsets, {
+        "lods_present": True,
+        "lod_type": int(lod_type),
+        "high_quality_lod_count": int(high_quality_count),
+    }
+
+
 def _parse_v7(data):
     nl = data.find(b"\n")
-    if nl < 0: raise ValueError("Missing Roblox mesh header")
-    body = data[nl + 1:]; chunks = {}; off = 0
+    if nl < 0:
+        raise ValueError("Missing Roblox mesh header")
+    body = data[nl + 1:]
+    chunks = {}
+    off = 0
     while off < len(body):
-        if off + 16 > len(body): raise ValueError(f"Truncated v7 chunk header at byte {off}")
+        if off + 16 > len(body):
+            raise ValueError(f"Truncated v7 chunk header at byte {off}")
         name = body[off:off+8].rstrip(b"\0").decode("ascii", errors="replace")
-        ver, size = struct.unpack_from("<II", body, off+8); off += 16
-        if off + size > len(body): raise ValueError(f"Truncated {name} chunk")
-        chunks[name] = (ver, body[off:off+size]); off += size
-    if "COREMESH" not in chunks: raise ValueError("v7 mesh has no COREMESH chunk")
+        ver, size = struct.unpack_from("<II", body, off+8)
+        off += 16
+        if off + size > len(body):
+            raise ValueError(f"Truncated {name} chunk")
+        if name in chunks:
+            raise ValueError(f"Duplicate v7 {name} chunk")
+        chunks[name] = (ver, body[off:off+size])
+        off += size
+
+    if "COREMESH" not in chunks:
+        raise ValueError("v7 mesh has no COREMESH chunk")
     ver, core = chunks["COREMESH"]
-    if ver != 2 or len(core) < 4: raise ValueError("Unsupported or truncated COREMESH v2")
+    if ver != 2 or len(core) < 4:
+        raise ValueError("Unsupported or truncated COREMESH v2")
     size, = struct.unpack_from("<I", core)
-    if size <= 0 or size > len(core)-4: raise ValueError("Invalid Draco bitstream size")
+    if size <= 0 or size != len(core) - 4:
+        raise ValueError("Invalid Draco bitstream size")
+
     try:
         import DracoPy
         decoded = DracoPy.decode(core[4:4+size])
-    except Exception as exc: raise RuntimeError(f"Draco decompression failed: {exc}") from exc
-    pos = np.asarray(decoded.points, dtype=np.float32); faces = np.asarray(decoded.faces, dtype=np.int64)
-    if pos.ndim != 2 or pos.shape[1] != 3 or not len(pos): raise ValueError("Invalid Draco positions")
-    if faces.ndim != 2 or faces.shape[1] != 3 or not len(faces) or faces.min() < 0 or faces.max() >= len(pos): raise ValueError("Invalid Draco triangles")
+    except Exception as exc:
+        raise RuntimeError(f"Draco decompression failed: {exc}") from exc
+
+    pos = np.asarray(decoded.points, dtype=np.float32)
+    faces = np.asarray(decoded.faces, dtype=np.int64)
+    if pos.ndim != 2 or pos.shape[1] != 3 or not len(pos):
+        raise ValueError("Invalid Draco positions")
+    if faces.ndim != 2 or faces.shape[1] != 3 or not len(faces) or faces.min() < 0 or faces.max() >= len(pos):
+        raise ValueError("Invalid Draco triangles")
+
+    source_triangle_count = int(len(faces))
+    lod_payload = chunks.get("LODS")
+    if lod_payload is not None:
+        lod_version, lod_data = lod_payload
+        if lod_version != 1:
+            raise ValueError(f"Unsupported LODS chunk version: {lod_version}")
+    else:
+        lod_data = None
+    lod_offsets, lod_metadata = _parse_v7_lods(lod_data, source_triangle_count)
+
+    # Roblox stores the main/highest-detail mesh first, followed by lower
+    # detail ranges in the same Draco face buffer. Export only LOD0; combining
+    # every range overlays several versions of the same hair and creates the
+    # exploded, faceted appearance seen in Blender.
+    selected_lod_index = 0
+    lod_start, lod_end = lod_offsets[selected_lod_index:selected_lod_index + 2]
+    faces = faces[lod_start:lod_end]
+
     uv_attr = getattr(decoded, "tex_coord", None)
-    uv = np.zeros((len(pos),2),np.float32) if uv_attr is None else np.asarray(uv_attr,dtype=np.float32)[:,:2].copy()
-    normal_attr = getattr(decoded,"normals",None)
-    normals = np.asarray(normal_attr,dtype=np.float32) if normal_attr is not None else None
+    uv = np.zeros((len(pos), 2), np.float32) if uv_attr is None else np.asarray(uv_attr, dtype=np.float32)[:, :2].copy()
+    normal_attr = getattr(decoded, "normals", None)
+    normals = np.asarray(normal_attr, dtype=np.float32) if normal_attr is not None else None
     if normals is None or normals.shape != pos.shape:
-        normals = np.asarray(trimesh.Trimesh(vertices=pos,faces=faces,process=False).vertex_normals,dtype=np.float32)
-    if len(uv) != len(pos): raise ValueError("Draco UV count mismatch")
-    return "version 7.00",pos,normals,uv,faces,[0,len(faces)],{"draco_decoded":True,"chunk_names":sorted(chunks),"skinning_chunk_present":"SKINNING" in chunks,"facs_chunk_present":"FACS" in chunks,"rigging_preserved":False,"uv_attribute_present":uv_attr is not None,"normals_attribute_present":normal_attr is not None}
+        normals = np.asarray(
+            trimesh.Trimesh(vertices=pos, faces=faces, process=False).vertex_normals,
+            dtype=np.float32,
+        )
+    if len(uv) != len(pos):
+        raise ValueError("Draco UV count mismatch")
+
+    metadata = {
+        "draco_decoded": True,
+        "chunk_names": sorted(chunks),
+        "skinning_chunk_present": "SKINNING" in chunks,
+        "facs_chunk_present": "FACS" in chunks,
+        "rigging_preserved": False,
+        "uv_attribute_present": uv_attr is not None,
+        "normals_attribute_present": normal_attr is not None,
+        "source_triangle_count": source_triangle_count,
+        "exported_triangle_count": int(len(faces)),
+        "selected_lod_index": selected_lod_index,
+        "selected_lod_face_range": [int(lod_start), int(lod_end)],
+        "lod_offsets": [int(value) for value in lod_offsets],
+        "lod_count": len(lod_offsets) - 1,
+        **lod_metadata,
+    }
+    return "version 7.00", pos, normals, uv, faces, lod_offsets, metadata
 
 def _parse_v1(data, version):
     lines=data.decode("ascii").splitlines(); nf=int(lines[1].strip())

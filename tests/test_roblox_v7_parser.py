@@ -11,12 +11,13 @@ import convert_roblox_mesh
 
 
 class RobloxV7ParserTests(unittest.TestCase):
-    def make_mesh(self):
+    def make_mesh(self, lod_offsets=(0, 2)):
         bitstream = b"FAKE-DRACO-STREAM"
         core = struct.pack("<I", len(bitstream)) + bitstream
         core_chunk = b"COREMESH" + struct.pack("<II", 2, len(core)) + core
 
-        lods = struct.pack("<HBI", 0, 1, 2) + struct.pack("<II", 0, 2)
+        lods = struct.pack("<HBI", 4, 1, len(lod_offsets))
+        lods += struct.pack("<" + "I" * len(lod_offsets), *lod_offsets)
         lod_chunk = b"LODS\0\0\0\0" + struct.pack("<II", 1, len(lods)) + lods
         return b"version 7.00\n" + core_chunk + lod_chunk
 
@@ -42,6 +43,41 @@ class RobloxV7ParserTests(unittest.TestCase):
         self.assertEqual(lods, [0, 2])
         self.assertTrue(metadata["draco_decoded"])
         self.assertIn("COREMESH", metadata["chunk_names"])
+
+    def test_selects_only_highest_detail_lod(self):
+        faces = np.array([
+            [0, 1, 2], [0, 2, 3],
+            [1, 2, 3],
+            [0, 1, 3], [0, 2, 1], [1, 3, 2],
+        ], dtype=np.int32)
+        decoded = types.SimpleNamespace(
+            points=np.array([
+                [0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0],
+            ], dtype=np.float32),
+            faces=faces,
+            tex_coord=np.array([[0, 0], [1, 0], [1, 1], [0, 1]], dtype=np.float32),
+            normals=np.array([[0, 0, 1]] * 4, dtype=np.float32),
+        )
+        fake_draco = types.SimpleNamespace(decode=lambda payload: decoded)
+        offsets = [0, 2, 3, 6]
+        with patch.dict("sys.modules", {"DracoPy": fake_draco}):
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "multi-lod.mesh"
+                path.write_bytes(self.make_mesh(offsets))
+                _, _, _, _, selected_faces, lods, metadata = convert_roblox_mesh.parse_mesh(path)
+
+        np.testing.assert_array_equal(selected_faces, faces[:2])
+        self.assertEqual(lods, offsets)
+        self.assertEqual(metadata["source_triangle_count"], 6)
+        self.assertEqual(metadata["exported_triangle_count"], 2)
+        self.assertEqual(metadata["selected_lod_index"], 0)
+        self.assertEqual(metadata["selected_lod_face_range"], [0, 2])
+        self.assertEqual(metadata["lod_count"], 3)
+
+    def test_rejects_lod_offsets_that_do_not_end_at_face_count(self):
+        payload = struct.pack("<HBI", 4, 1, 2) + struct.pack("<II", 0, 3)
+        with self.assertRaisesRegex(ValueError, "final offset"):
+            convert_roblox_mesh._parse_v7_lods(payload, 4)
 
     def test_rejects_truncated_chunk(self):
         malformed = b"version 7.00\n" + b"COREMESH" + struct.pack("<II", 2, 100) + b"short"
