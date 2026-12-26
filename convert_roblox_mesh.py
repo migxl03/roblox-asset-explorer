@@ -50,7 +50,7 @@ def _parse_v7_lods(payload, triangle_count):
 
 
 def _parse_v7(data):
-    nl = data.find(b"\\n")
+    nl = data.find(b"\n")
     if nl < 0:
         raise ValueError("Missing Roblox mesh header")
     body = data[nl + 1:]
@@ -59,7 +59,7 @@ def _parse_v7(data):
     while off < len(body):
         if off + 16 > len(body):
             raise ValueError(f"Truncated v7 chunk header at byte {off}")
-        name = body[off:off+8].rstrip(b"\\0").decode("ascii", errors="replace")
+        name = body[off:off+8].rstrip(b"\0").decode("ascii", errors="replace")
         ver, size = struct.unpack_from("<II", body, off+8)
         off += 16
         if off + size > len(body):
