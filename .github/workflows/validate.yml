@@ -102,12 +102,12 @@ jobs:
           ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
         run: |
           set -euo pipefail
-          python download_batch.py --ids "1389688960,1389696322,89989996917798,5057028564,104517099,9881067261" --asset-kind auto
+          python download_batch.py --ids "1389688960,1389696322,89989996917798,5057028564,104517099,9881067261,103511364038017" --asset-kind auto
       - name: Verify both model exports
         run: |
           python - <<'PY'
           import json, pathlib
-          expected = ["1389688960", "1389696322", "89989996917798", "5057028564", "104517099", "9881067261"]
+          expected = ["1389688960", "1389696322", "89989996917798", "5057028564", "104517099", "9881067261", "103511364038017"]
           for asset_id in expected:
               folder = pathlib.Path("downloads") / asset_id
               report_path = folder / f"asset-{asset_id}-report.json"
@@ -128,13 +128,23 @@ jobs:
                   raise SystemExit(f"Asset {asset_id}: invalid GLB dimensions: {conversion.get('bounds_size')}")
               if report.get("model_file", "").endswith(".rbxm") and report.get("asset_kind") not in {"3d-model", "3d-model-partial"}:
                   raise SystemExit(f"Asset {asset_id}: binary RBXM was not routed through the original model parser.")
+              if asset_id == "103511364038017":
+                  dependencies = conversion.get("dependencies_used", [])
+                  mesh_info = next((item.get("filemesh_metadata", {}) for item in dependencies if item.get("mesh_id") == "89564393429330"), {})
+                  if conversion.get("triangles") != 3993:
+                      raise SystemExit(f"Accessory {asset_id}: expected only LOD0 (3993 triangles), got {conversion.get('triangles')}")
+                  if mesh_info.get("selected_lod_index") != 0 or mesh_info.get("selected_lod_face_range") != [0, 3993]:
+                      raise SystemExit(f"Accessory {asset_id}: incorrect LOD selection metadata: {mesh_info}")
+                  if mesh_info.get("lod_offsets") != [0, 3993, 5909, 6768, 7078, 7214]:
+                      raise SystemExit(f"Accessory {asset_id}: unexpected LOD offsets: {mesh_info.get('lod_offsets')}")
+                  print("Accessory regression: exported only LOD0 [0, 3993), excluding four overlapping lower-detail meshes.")
               print(f"Asset {asset_id}: {report.get('asset_kind')} -> {output[0]}, mapped meshes={conversion.get('mesh_dependency_count', 'n/a')}, textures={conversion.get('textured_mesh_count', 'n/a')}, unsupported={conversion.get('unsupported_geometry_count', 'n/a')}.")
           PY
       - name: Validate all GLBs without Blender
         run: |
           set -euo pipefail
           files=()
-          for asset_id in 1389688960 1389696322 89989996917798 5057028564 104517099 9881067261; do
+          for asset_id in 1389688960 1389696322 89989996917798 5057028564 104517099 9881067261 103511364038017; do
             mapfile -t found < <(find "downloads/$asset_id" -maxdepth 1 -type f -name '*.glb' -print)
             if [ "${#found[@]}" -ne 1 ]; then
               echo "Asset $asset_id: expected exactly one GLB, found ${#found[@]}"
