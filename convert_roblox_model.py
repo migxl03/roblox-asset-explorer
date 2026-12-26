@@ -219,7 +219,7 @@ def _find_dependency(directory: Path, asset_id: str, image: bool = False) -> Pat
 def _file_mesh(mesh_path: Path, texture_path: Path | None, color: tuple[int, int, int, int],
                scale=(1,1,1), offset=(0,0,0)) -> trimesh.Trimesh:
     from convert_roblox_mesh import parse_mesh
-    _version, vertices, normals, uv, faces, _lods, _metadata = parse_mesh(mesh_path)
+    mesh_version, vertices, normals, uv, faces, _lods, mesh_metadata = parse_mesh(mesh_path)
     scale_array = np.asarray(scale, dtype=np.float64)
     vertices = np.asarray(vertices, dtype=np.float64) * scale_array + np.asarray(offset, dtype=np.float64)
     faces = np.asarray(faces, dtype=np.int64)
@@ -247,7 +247,12 @@ def _file_mesh(mesh_path: Path, texture_path: Path | None, color: tuple[int, int
             metallicFactor=0.0, roughnessFactor=1.0, doubleSided=True,
         )
         visual = trimesh.visual.TextureVisuals(uv=np.asarray(uv), material=material)
-    return trimesh.Trimesh(vertices=vertices, faces=faces, vertex_normals=normals, visual=visual, process=False)
+    converted = trimesh.Trimesh(vertices=vertices, faces=faces, vertex_normals=normals, visual=visual, process=False)
+    converted.metadata["roblox_filemesh"] = {
+        "version": mesh_version,
+        **mesh_metadata,
+    }
+    return converted
 
 
 def _add_color(mesh: trimesh.Trimesh, rgba: tuple[int, int, int, int]) -> None:
@@ -309,6 +314,8 @@ def convert_model(source: Path, output: Path, dependency_dir: Path) -> dict[str,
                     "texture_id": texture_id,
                     "texture_file": str(texture_path) if texture_path else "",
                     "texture_applied": texture_path is not None,
+                    "filemesh_metadata": dict(mesh.metadata.get("roblox_filemesh", {})),
+                    "exported_mesh_triangles": int(len(mesh.faces)),
                 })
             elif cls in {"Part", "WedgePart", "CornerWedgePart", "Seat", "SpawnLocation"}:
                 mesh = _primitive(cls, props, child)
