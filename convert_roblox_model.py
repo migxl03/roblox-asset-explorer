@@ -331,6 +331,25 @@ def convert_model(source: Path, output: Path, dependency_dir: Path) -> dict[str,
 
     if not scene.geometry:
         raise RuntimeError(f"No supported visible geometry found in {source.name}; unsupported items: {len(unsupported)}")
+
+    # A Roblox accessory is commonly serialized as one BasePart named Handle.
+    # Its CFrame translation is the creator's world placement, not a useful
+    # origin for a standalone Blender asset. Keep the complete rotation and
+    # mesh shape, but remove only that world-space translation by centering
+    # the single Handle geometry at the origin. Multi-part models are untouched.
+    standalone_handle_centered = False
+    standalone_handle_origin_offset = [0.0, 0.0, 0.0]
+    handle_nodes = [key for key in scene.geometry if key.lower().startswith("handle_")]
+    if len(scene.geometry) == 1 and len(handle_nodes) == 1:
+        handle_mesh = scene.geometry[handle_nodes[0]]
+        handle_bounds = np.asarray(handle_mesh.bounds, dtype=np.float64)
+        if handle_bounds.shape == (2, 3) and np.isfinite(handle_bounds).all():
+            center = handle_bounds.mean(axis=0)
+            if np.isfinite(center).all():
+                standalone_handle_origin_offset = center.tolist()
+                handle_mesh.apply_translation(-center)
+                standalone_handle_centered = True
+
     output.parent.mkdir(parents=True, exist_ok=True)
     scene.export(output, file_type="glb")
     if not output.is_file() or output.stat().st_size < 20:
@@ -366,6 +385,8 @@ def convert_model(source: Path, output: Path, dependency_dir: Path) -> dict[str,
         "dependencies_used": dependency_used,
         "mesh_dependency_count": len(dependency_used),
         "textured_mesh_count": sum(bool(item.get("texture_applied")) for item in dependency_used),
+        "standalone_handle_centered_to_origin": standalone_handle_centered,
+        "standalone_handle_original_world_center": standalone_handle_origin_offset,
         "conversion_status": "partial" if unsupported else "complete",
         "glb_reopened_and_validated": True,
         "validation_method": "trimesh file-level validation; Blender application not launched",
