@@ -18,8 +18,8 @@ class RobloxV7ParserTests(unittest.TestCase):
 
         lods = struct.pack("<HBI", 4, 1, len(lod_offsets))
         lods += struct.pack("<" + "I" * len(lod_offsets), *lod_offsets)
-        lod_chunk = b"LODS\\0\\0\\0\\0" + struct.pack("<II", 1, len(lods)) + lods
-        return b"version 7.00\\n" + core_chunk + lod_chunk
+        lod_chunk = b"LODS\0\0\0\0" + struct.pack("<II", 1, len(lods)) + lods
+        return b"version 7.00\n" + core_chunk + lod_chunk
 
     def test_decodes_v7_container_and_attributes(self):
         decoded = types.SimpleNamespace(
