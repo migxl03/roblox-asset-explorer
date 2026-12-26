@@ -33,6 +33,19 @@ def _parse_v7_lods(payload, triangle_count):
         )
 
     offsets = np.frombuffer(payload, dtype="<u4", count=offset_count, offset=7).astype(np.int64).tolist()
+    # Some Roblox v7 meshes include a LODS container whose offset table
+    # is entirely zero-filled. It carries no usable face ranges. Treat it as
+    # an absent LOD table and preserve the decoded geometry instead of
+    # rejecting otherwise valid accessories/body meshes.
+    if not any(offsets):
+        return [0, triangle_count], {
+            "lods_present": False,
+            "lods_empty_fallback": True,
+            "lods_warning": "LODS offset table is all zero; exported full decoded mesh",
+            "lod_type": int(lod_type),
+            "high_quality_lod_count": int(high_quality_count),
+        }
+
     if offsets[0] != 0:
         raise ValueError(f"LODS must start at face offset 0; got {offsets[0]}")
     if offsets[-1] != triangle_count:
