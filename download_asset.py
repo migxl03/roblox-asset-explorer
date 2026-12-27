@@ -552,7 +552,7 @@ def main() -> int:
             print(bundle_proc.stdout[-6000:])
         if bundle_proc.stderr:
             print(bundle_proc.stderr[-2500:], file=sys.stderr)
-        return 1 if bundle_proc.returncode or not successful_roots else 0
+        return 1 if bundle_proc.returncode or not successful_roots or download_status == "failed" else 0
 
     try:
         model_bytes, model_type, model_host = fetch_asset(args.asset_id, key, args.version)
