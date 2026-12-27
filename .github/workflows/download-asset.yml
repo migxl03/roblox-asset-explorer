@@ -120,11 +120,20 @@ jobs:
           else
             echo "Provide IDs, a bundle ID, or a Marketplace URL."; exit 2
           fi
-      - name: Upload original assets and Blender exports
+      - name: Package Blender-ready files
         if: always()
+        run: |
+          if [ -d downloads ]; then
+            python package_blender_ready.py --root downloads --output downloads/ROBLOX-ASSETS-BLENDER-READY.zip
+          else
+            echo "No downloaded files are available to package."
+            exit 1
+          fi
+      - name: Upload the single Blender-ready ZIP
+        if: always() && hashFiles('downloads/ROBLOX-ASSETS-BLENDER-READY.zip') != ''
         uses: actions/upload-artifact@v4
         with:
-          name: roblox-batch-download-${{ github.run_number }}
-          path: downloads/
+          name: ROBLOX-ASSETS-BLENDER-READY-${{ github.run_number }}
+          path: downloads/ROBLOX-ASSETS-BLENDER-READY.zip
           if-no-files-found: error
           retention-days: 14
