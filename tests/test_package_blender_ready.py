@@ -2,28 +2,39 @@ import json
 import tempfile
 import unittest
 import zipfile
+from io import BytesIO
 from pathlib import Path
+
+import numpy as np
+import trimesh
+from PIL import Image
 
 from package_blender_ready import package, validate_glb
 
 
-def minimal_glb() -> bytes:
-    document = json.dumps(
-        {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}],
-         "nodes": [{"mesh": 0}], "meshes": [{"primitives": []}]},
-        separators=(",", ":"),
-    ).encode("utf-8")
-    document += b" " * ((4 - len(document) % 4) % 4)
-    chunk = len(document).to_bytes(4, "little") + b"JSON" + document
-    total_length = 12 + len(chunk)
-    return b"glTF" + (2).to_bytes(4, "little") + total_length.to_bytes(4, "little") + chunk
+def textured_glb_and_png():
+    image = Image.new("RGBA", (2, 2), (180, 180, 180, 255))
+    stream = BytesIO()
+    image.save(stream, format="PNG")
+    mesh = trimesh.creation.box()
+    material = trimesh.visual.material.PBRMaterial(
+        name="dynamic-head-test-material",
+        baseColorTexture=image,
+        metallicFactor=0.0,
+        roughnessFactor=1.0,
+        doubleSided=True,
+    )
+    uv = np.zeros((len(mesh.vertices), 2), dtype=np.float64)
+    mesh.visual = trimesh.visual.TextureVisuals(uv=uv, material=material)
+    return mesh.export(file_type="glb"), stream.getvalue()
 
 
 class BlenderReadyPackageTests(unittest.TestCase):
     def test_validates_glb_header_and_mesh_presence(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "head.glb"
-            path.write_bytes(minimal_glb())
+            glb_bytes, _ = textured_glb_and_png()
+            path.write_bytes(glb_bytes)
             result = validate_glb(path)
         self.assertEqual(result["mesh_count"], 1)
 
@@ -36,8 +47,9 @@ class BlenderReadyPackageTests(unittest.TestCase):
             texture = asset_dir / "head.png"
             source = asset_dir / "head.rbxm"
             mood = asset_dir / "default-mood.rbxm"
-            glb.write_bytes(minimal_glb())
-            texture.write_bytes(b"\x89PNG\r\n\x1a\nsource")
+            glb_bytes, texture_bytes = textured_glb_and_png()
+            glb.write_bytes(glb_bytes)
+            texture.write_bytes(texture_bytes)
             source.write_bytes(b"<roblox! source")
             mood.write_bytes(b"<roblox! mood")
             report = {
