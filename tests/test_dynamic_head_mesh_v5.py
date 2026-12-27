@@ -18,14 +18,15 @@ def build_v5_mesh(*, lod_offsets=(0, 1), bone_count=0, subset_count=0, padding=0
         )
     )
     envelopes = bytes(3 * 8) if bone_count else b""
-    faces = struct.pack("<III", 0, 1, 2)
+    face_count = max(1, int(lod_offsets[-1]))
+    faces = struct.pack("<III", 0, 1, 2) * face_count
     lod_bytes = struct.pack("<" + "I" * len(lod_offsets), *lod_offsets)
     bones = bytes(bone_count * 60)
     bone_names = b"root" if bone_count else b""
     subsets = bytes(subset_count * 72)
     header = struct.pack(
         "<HHIIHHIHBBII",
-        32, 4, 3, 1, len(lod_offsets), bone_count,
+        32, 4, 3, face_count, len(lod_offsets), bone_count,
         len(bone_names), subset_count, 1, padding,
         1 if facs else 0, len(facs),
     )
@@ -55,6 +56,14 @@ class RobloxV5MeshParserTests(unittest.TestCase):
         self.assertFalse(metadata["skinning_chunk_present"])
         self.assertFalse(metadata["facs_chunk_present"])
 
+    def test_v5_selects_first_lod_from_multiple_face_ranges(self):
+        _, _, _, _, faces, lods, metadata = self.parse_bytes(
+            build_v5_mesh(lod_offsets=(0, 1, 2, 3))
+        )
+        np.testing.assert_array_equal(faces, [[0, 1, 2]])
+        self.assertEqual(lods, [0, 1, 2, 3])
+        self.assertEqual(metadata["source_triangle_count"], 3)
+        self.assertEqual(metadata["selected_lod_face_range"], [0, 1])
     def test_v5_skinned_facial_mesh_skips_rig_data_but_keeps_static_geometry(self):
         version, positions, normals, uv, faces, lods, metadata = self.parse_bytes(
             build_v5_mesh(
