@@ -191,11 +191,18 @@ def _catalog_item_details(asset_id: str, item_type: str) -> tuple[dict | None, s
     returned_type = str(returned_type)
     # Some catalog builds return a hydration object even for a mismatched query;
     # the returned type is authoritative, not the query string.
+    asset_type = payload.get("assetType") or payload.get("AssetType")
+    asset_type_name = payload.get("assetTypeName") or payload.get("AssetTypeName")
+    if not asset_type_name and asset_type is not None:
+        try:
+            asset_type_name = CATALOG_ASSET_TYPE_NAMES.get(int(asset_type), str(asset_type))
+        except (TypeError, ValueError):
+            asset_type_name = str(asset_type)
     return {
         "kind": "avatar-marketplace-bundle" if returned_type.lower() == "bundle" else "avatar-marketplace-asset",
         "item_type": returned_type,
-        "asset_type": payload.get("assetType") or payload.get("AssetType"),
-        "asset_type_name": payload.get("assetTypeName") or payload.get("assetType"),
+        "asset_type": asset_type,
+        "asset_type_name": asset_type_name,
         "name": payload.get("name") or payload.get("Name"),
         "creator": payload.get("creator") or payload.get("Creator"),
         "is_off_sale": payload.get("isOffSale"),
