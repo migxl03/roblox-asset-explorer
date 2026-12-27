@@ -178,7 +178,7 @@ jobs:
         run: python -m pip install -r requirements.txt
       - name: Classify and download the 11 requested IDs
         env:
-          ROBLOX_API_KEY: \${{ secrets.ROBLOX_API_KEY }}
+          ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
         run: |
           python download_batch.py --ids "264333966910875,265310879287668,750195,41689447375282,186221017051617,260159555240965,121245305704928,259997686535488,190061944847728,96645450147831,11625159656805" --asset-kind auto
       - name: Print per-ID diagnosis
