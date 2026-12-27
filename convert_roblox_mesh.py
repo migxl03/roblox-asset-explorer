@@ -265,11 +265,20 @@ def _parse_v5(data, version):
         cursor += lod_bytes
         if len(lod_offsets) < 2:
             raise ValueError(f"v5 LOD table must contain at least two offsets: {lod_offsets}")
-        if lod_offsets[0] != 0 or lod_offsets[-1] != face_count:
-            raise ValueError(f"Invalid v5 LOD boundaries for {face_count} faces: {lod_offsets}")
-        if any(a >= b for a, b in zip(lod_offsets, lod_offsets[1:])):
-            raise ValueError(f"v5 LOD offsets are not strictly increasing: {lod_offsets}")
-        lod_start, lod_end = lod_offsets[0], lod_offsets[1]
+        if not any(lod_offsets):
+            # Some dynamic heads ship a zero-filled LOD table despite a valid
+            # face buffer. Keep the full source geometry rather than exporting
+            # an empty head or silently dropping the asset.
+            lod_offsets = [0, face_count]
+            lod_start, lod_end = 0, face_count
+            lod_fallback = True
+        else:
+            if lod_offsets[0] != 0 or lod_offsets[-1] != face_count:
+                raise ValueError(f"Invalid v5 LOD boundaries for {face_count} faces: {lod_offsets}")
+            if any(a >= b for a, b in zip(lod_offsets, lod_offsets[1:])):
+                raise ValueError(f"v5 LOD offsets are not strictly increasing: {lod_offsets}")
+            lod_start, lod_end = lod_offsets[0], lod_offsets[1]
+            lod_fallback = False
     else:
         lod_offsets = [0, face_count]
         lod_start, lod_end = 0, face_count
@@ -318,6 +327,7 @@ def _parse_v5(data, version):
         "selected_lod_face_range": [int(lod_start), int(lod_end)],
         "lod_offsets": [int(value) for value in lod_offsets],
         "lod_count": max(0, len(lod_offsets) - 1),
+        "lod_fallback_to_full_geometry": bool(lod_fallback),
         "bone_count": int(bone_count),
         "mesh_subset_count": int(subset_count),
         "facs_data_format": int(facs_data_format),
