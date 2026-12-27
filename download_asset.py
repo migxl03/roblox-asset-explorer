@@ -16,6 +16,29 @@ import requests
 from PIL import Image
 
 BASE_URL = "https://apis.roblox.com/asset-delivery-api/v1/assetId"
+CATALOG_ITEM_URL = "https://catalog.roblox.com/v1/catalog/items/{asset_id}/details"
+CREATOR_STORE_ITEM_URL = "https://apis.roblox.com/toolbox-service/v2/assets/{asset_id}"
+
+CATALOG_ASSET_TYPE_NAMES = {
+    2: "TShirt", 8: "Hat", 11: "Shirt", 12: "Pants", 13: "Decal",
+    17: "Head", 18: "Face", 19: "Gear", 24: "Animation",
+    41: "HairAccessory", 42: "FaceAccessory", 43: "NeckAccessory",
+    44: "ShoulderAccessory", 45: "FrontAccessory", 46: "BackAccessory",
+    47: "WaistAccessory", 48: "ClimbAnimation", 49: "DeathAnimation",
+    50: "FallAnimation", 51: "IdleAnimation", 52: "JumpAnimation",
+    53: "RunAnimation", 54: "SwimAnimation", 55: "WalkAnimation",
+    61: "EmoteAnimation", 62: "Video", 64: "TShirtAccessory",
+    65: "ShirtAccessory", 66: "PantsAccessory", 67: "JacketAccessory",
+    68: "SweaterAccessory", 69: "ShortsAccessory", 70: "LeftShoeAccessory",
+    71: "RightShoeAccessory", 72: "DressSkirtAccessory",
+}
+
+class AssetDownloadError(RuntimeError):
+    def __init__(self, message: str, category: str = "download_error"):
+        super().__init__(message)
+        self.category = category
+
+
 
 
 def _request_with_retry(url: str, *, headers: dict[str, str], timeout: int) -> requests.Response:
@@ -46,6 +69,40 @@ def _request_with_retry(url: str, *, headers: dict[str, str], timeout: int) -> r
     raise RuntimeError("Network request failed after retries.")
 
 
+def _response_error_detail(payload: object) -> str:
+    """Extract useful API diagnostics without dumping signed URLs or arbitrary payloads."""
+    if isinstance(payload, dict):
+        errors = payload.get("errors")
+        if isinstance(errors, list) and errors:
+            parts = []
+            for entry in errors[:4]:
+                if isinstance(entry, dict):
+                    code = entry.get("code")
+                    message = str(entry.get("message") or entry.get("title") or "Unknown Roblox error")
+                    parts.append(f"code={code}: {message[:240]}")
+                else:
+                    parts.append(str(entry)[:240])
+            return "; ".join(parts)
+        for key in ("message", "detail", "title", "error"):
+            if payload.get(key):
+                return str(payload[key])[:500]
+        return "JSON response did not contain a download location; keys=" + ", ".join(sorted(map(str, payload.keys()))[:20])
+    return f"Unexpected JSON response type: {type(payload).__name__}"
+
+
+def _asset_delivery_error_category(status_code: int, detail: str) -> str:
+    message = detail.lower()
+    if status_code in (401, 403) or any(term in message for term in (
+        "authentication", "unauthorized", "forbidden", "permission", "api key", "scope", "not authorized",
+    )):
+        return "asset_delivery_auth_or_permission"
+    if status_code == 404 or any(term in message for term in ("not found", "removed", "moderated", "unavailable")):
+        return "asset_not_found_or_unavailable"
+    if status_code == 429:
+        return "roblox_rate_limited"
+    return "asset_delivery_error"
+
+
 def fetch_asset(asset_id: str, key: str, version: str = "") -> tuple[bytes, str, str]:
     if not asset_id.isdigit():
         raise ValueError(f"Invalid Roblox asset ID: {asset_id!r}")
@@ -60,23 +117,154 @@ def fetch_asset(asset_id: str, key: str, version: str = "") -> tuple[bytes, str,
         timeout=60,
     )
     if not response.ok:
-        raise RuntimeError(f"HTTP {response.status_code}: {response.text[:1000]}")
+        detail = response.text[:700].replace("\n", " ")
+        category = _asset_delivery_error_category(response.status_code, detail)
+        hint = " Confirm the API key has Roblox Asset Delivery scope legacy-asset:manage and access to this asset." if category == "asset_delivery_auth_or_permission" else ""
+        raise AssetDownloadError(f"Asset Delivery HTTP {response.status_code} for {asset_id}: {detail}.{hint}", category)
+
     try:
         payload = response.json()
     except ValueError:
         if not response.content:
-            raise RuntimeError("Roblox returned an empty asset payload.")
+            raise AssetDownloadError(f"Roblox returned an empty payload for asset {asset_id}.", "empty_asset_payload")
         return response.content, response.headers.get("Content-Type", "application/octet-stream"), "apis.roblox.com"
 
-    if not isinstance(payload, dict) or not payload.get("location"):
-        raise RuntimeError("Roblox returned JSON without a download location.")
-    location = payload["location"]
+    if isinstance(payload, dict):
+        location = payload.get("location")
+        if not location and isinstance(payload.get("locations"), list):
+            for candidate in payload["locations"]:
+                if isinstance(candidate, dict) and candidate.get("location"):
+                    location = candidate["location"]
+                    break
+    else:
+        location = None
+
+    if not isinstance(location, str) or not location:
+        detail = _response_error_detail(payload)
+        category = _asset_delivery_error_category(response.status_code, detail)
+        hint = (
+            " The API key must include the Asset Delivery scope legacy-asset:manage; "
+            "Creator Store Product Read alone only permits catalog product queries."
+            if category == "asset_delivery_auth_or_permission" or "permission" in detail.lower()
+            else " Check the item type, moderation/removal state, and the key's access to this asset."
+        )
+        raise AssetDownloadError(
+            f"Asset Delivery returned no download location for asset {asset_id} "
+            f"(HTTP {response.status_code}): {detail}.{hint}",
+            category if category != "asset_delivery_error" else "missing_download_location",
+        )
+
+    parsed_location = urlparse(location)
+    if parsed_location.scheme != "https" or not parsed_location.netloc:
+        raise AssetDownloadError(f"Roblox returned an invalid download URL for asset {asset_id}.", "invalid_download_location")
     delivered = _request_with_retry(location, headers={"Accept-Encoding": "gzip"}, timeout=120)
     if not delivered.ok:
-        raise RuntimeError(f"CDN HTTP {delivered.status_code}: {delivered.text[:500]}")
+        detail = delivered.text[:500].replace("\n", " ")
+        category = _asset_delivery_error_category(delivered.status_code, detail)
+        raise AssetDownloadError(f"CDN HTTP {delivered.status_code} for asset {asset_id}: {detail}", category)
     if not delivered.content:
-        raise RuntimeError(f"Roblox CDN returned an empty payload for asset {asset_id}.")
-    return delivered.content, delivered.headers.get("Content-Type", "application/octet-stream"), urlparse(location).netloc
+        raise AssetDownloadError(f"Roblox CDN returned an empty payload for asset {asset_id}.", "empty_asset_payload")
+    return delivered.content, delivered.headers.get("Content-Type", "application/octet-stream"), parsed_location.netloc
+
+
+def _catalog_item_details(asset_id: str, item_type: str) -> tuple[dict | None, str | None]:
+    """Resolve Avatar Marketplace asset/bundle metadata without scraping Roblox pages."""
+    url = CATALOG_ITEM_URL.format(asset_id=asset_id) + f"?itemType={item_type}"
+    response = _request_with_retry(
+        url,
+        headers={"Accept": "application/json", "User-Agent": "RobloxAssetExplorer/1.0"},
+        timeout=35,
+    )
+    if response.status_code == 404:
+        return None, f"{item_type} lookup: HTTP 404"
+    if not response.ok:
+        return None, f"{item_type} lookup: HTTP {response.status_code}"
+    try:
+        payload = response.json()
+    except ValueError:
+        return None, f"{item_type} lookup: invalid JSON"
+    if not isinstance(payload, dict):
+        return None, f"{item_type} lookup: unexpected response type"
+    returned_type = payload.get("itemType") or payload.get("ItemType") or item_type
+    if isinstance(returned_type, int):
+        returned_type = {1: "Asset", 2: "Bundle"}.get(returned_type, str(returned_type))
+    returned_type = str(returned_type)
+    # Some catalog builds return a hydration object even for a mismatched query;
+    # the returned type is authoritative, not the query string.
+    asset_type = payload.get("assetType") or payload.get("AssetType")
+    asset_type_name = payload.get("assetTypeName") or payload.get("AssetTypeName")
+    if not asset_type_name and asset_type is not None:
+        try:
+            asset_type_name = CATALOG_ASSET_TYPE_NAMES.get(int(asset_type), str(asset_type))
+        except (TypeError, ValueError):
+            asset_type_name = str(asset_type)
+    return {
+        "kind": "avatar-marketplace-bundle" if returned_type.lower() == "bundle" else "avatar-marketplace-asset",
+        "item_type": returned_type,
+        "asset_type": asset_type,
+        "asset_type_name": asset_type_name,
+        "name": payload.get("name") or payload.get("Name"),
+        "creator": payload.get("creator") or payload.get("Creator"),
+        "is_off_sale": payload.get("isOffSale"),
+        "item_restrictions": payload.get("itemRestrictions") or [],
+        "metadata_endpoint": url,
+    }, None
+
+
+def classify_asset_id(asset_id: str, key: str = "") -> dict:
+    """Classify an ID as a Marketplace item, bundle, or Creator Store asset."""
+    notes = []
+    for requested_type in ("Asset", "Bundle"):
+        try:
+            details, note = _catalog_item_details(asset_id, requested_type)
+        except requests.RequestException as exc:
+            details, note = None, f"{requested_type} lookup network error: {type(exc).__name__}"
+        if details:
+            details["lookup"] = "catalog.roblox.com"
+            return details
+        if note:
+            notes.append(note)
+
+    if key:
+        url = CREATOR_STORE_ITEM_URL.format(asset_id=asset_id)
+        try:
+            response = _request_with_retry(
+                url,
+                headers={"x-api-key": key, "Accept": "application/json"},
+                timeout=35,
+            )
+            if response.ok:
+                payload = response.json()
+                if isinstance(payload, dict):
+                    asset_type = payload.get("assetType") or payload.get("assetTypeId") or payload.get("type")
+                    return {
+                        "kind": "creator-store-asset",
+                        "item_type": "Asset",
+                        "asset_type": asset_type,
+                        "name": payload.get("name") or payload.get("Name"),
+                        "creator": payload.get("creator") or payload.get("Creator"),
+                        "metadata_endpoint": url,
+                        "lookup": "toolbox-service",
+                    }
+            notes.append(f"Creator Store lookup: HTTP {response.status_code}")
+        except (requests.RequestException, ValueError) as exc:
+            notes.append(f"Creator Store lookup failed: {type(exc).__name__}")
+
+    return {
+        "kind": "unknown",
+        "item_type": None,
+        "asset_type": None,
+        "name": None,
+        "creator": None,
+        "lookup": "no public catalog metadata matched",
+        "lookup_notes": notes,
+    }
+
+
+def _write_asset_report(out_dir: Path, asset_id: str, report: dict) -> Path:
+    path = out_dir / f"asset-{asset_id}-report.json"
+    path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    return path
 
 
 def extract_referenced_asset_ids(model_path: Path, model_bytes: bytes) -> tuple[list[str], str | None]:
@@ -96,13 +284,27 @@ def extract_referenced_asset_ids(model_path: Path, model_bytes: bytes) -> tuple[
             from rbxm_parser import BinaryRbxmParser
             parser = BinaryRbxmParser.from_file(model_path)
 
-            def collect(value) -> None:
+            visited_containers: set[int] = set()
+
+            def collect(value, depth: int = 0) -> None:
+                # Binary RBXM parsers may expose parent/child back-references.
+                # Track container identity and cap depth to prevent recursion loops.
+                if depth > 64:
+                    return
                 if isinstance(value, dict):
+                    identity = id(value)
+                    if identity in visited_containers:
+                        return
+                    visited_containers.add(identity)
                     for nested in value.values():
-                        collect(nested)
-                elif isinstance(value, (list, tuple)):
+                        collect(nested, depth + 1)
+                elif isinstance(value, (list, tuple, set)):
+                    identity = id(value)
+                    if identity in visited_containers:
+                        return
+                    visited_containers.add(identity)
                     for nested in value:
-                        collect(nested)
+                        collect(nested, depth + 1)
                 elif isinstance(value, str):
                     matches = re.findall(
                         r"rbxassetid://([0-9]+)|(?:https?://)?(?:www\.)?roblox\.com/asset/\?id=([0-9]+)",
@@ -223,24 +425,137 @@ def main() -> int:
             return 1
     if not args.asset_id.isdigit() or (args.version and not args.version.isdigit()):
         parser.error("Asset ID and version must be numeric.")
-    key = os.environ.get("ROBLOX_API_KEY")
+    key = os.environ.get("ROBLOX_API_KEY", "")
+    out_dir = Path("downloads")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    report: dict = {
+        "asset_id": args.asset_id,
+        "version": args.version or None,
+        "asset_kind_requested": args.asset_kind,
+        "dependencies": [],
+        "download_status": "starting",
+    }
+    downloaded_files: list[Path] = []
+
     if not key:
-        print("Missing ROBLOX_API_KEY Actions secret.", file=sys.stderr)
+        report.update({
+            "asset_kind": "download-failed",
+            "download_status": "failed",
+            "error_category": "missing_api_key",
+            "error": "Missing ROBLOX_API_KEY Actions secret.",
+        })
+        _write_asset_report(out_dir, args.asset_id, report)
+        print(report["error"], file=sys.stderr)
         return 2
 
-    out_dir = Path("downloads")
-    out_dir.mkdir(exist_ok=True)
-    report: dict = {"asset_id": args.asset_id, "version": args.version or None, "asset_kind_requested": args.asset_kind, "dependencies": []}
-    downloaded_files: list[Path] = []
+    try:
+        item_metadata = classify_asset_id(args.asset_id, key)
+        report["item_metadata"] = item_metadata
+        report["request_type"] = item_metadata.get("kind", "unknown")
+    except Exception as exc:
+        # Metadata lookup is diagnostic only. Do not block a valid asset download
+        # merely because one of Roblox's catalog endpoints is temporarily down.
+        report["item_metadata"] = {
+            "kind": "unknown",
+            "lookup_error": f"{type(exc).__name__}: {exc}",
+        }
+
+    if report.get("request_type") == "avatar-marketplace-bundle":
+        bundle_script = Path(__file__).resolve().with_name("download_bundle.py")
+        if not bundle_script.is_file():
+            report.update({
+                "asset_kind": "download-failed",
+                "download_status": "failed",
+                "error_category": "missing_bundle_downloader",
+                "error": "This ID is a Roblox bundle, but download_bundle.py was not packaged with the batch job.",
+            })
+            _write_asset_report(out_dir, args.asset_id, report)
+            print(report["error"], file=sys.stderr)
+            return 1
+        command = [sys.executable, str(bundle_script), "--bundle-id", args.asset_id]
+        if args.version:
+            command.extend(["--version", args.version])
+        try:
+            bundle_proc = subprocess.run(command, text=True, capture_output=True, timeout=900)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            report.update({
+                "asset_kind": "download-failed",
+                "download_status": "failed",
+                "error_category": "bundle_downloader_error",
+                "error": f"Bundle downloader failed: {type(exc).__name__}: {exc}",
+            })
+            _write_asset_report(out_dir, args.asset_id, report)
+            print(report["error"], file=sys.stderr)
+            return 1
+        bundle_report_path = out_dir / f"bundle-{args.asset_id}-report.json"
+        bundle_report = {}
+        if bundle_report_path.is_file():
+            try:
+                bundle_report = json.loads(bundle_report_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                bundle_report = {}
+        item_rows = bundle_report.get("items", [])
+        failed_roots = sum(bool(row.get("error")) for row in item_rows if isinstance(row, dict))
+        successful_roots = sum(not row.get("error") for row in item_rows if isinstance(row, dict))
+        failed_dependencies = sum(
+            bool(dependency.get("error"))
+            for row in item_rows if isinstance(row, dict)
+            for dependency in row.get("dependencies", [])
+            if isinstance(dependency, dict)
+        )
+        assembled = bundle_report.get("assembled_avatar", {})
+        assembled_error = bool(isinstance(assembled, dict) and assembled.get("error"))
+        outputs = bundle_report.get("blender_ready_files", [])
+        glb_outputs = [value for value in outputs if isinstance(value, str) and value.lower().endswith(".glb")]
+        bundle_status = "bundle-partial" if failed_roots or failed_dependencies or assembled_error or bundle_report.get("unsupported") else "bundle"
+        report.update({
+            "asset_kind": bundle_status,
+            "download_status": "partial" if failed_roots or failed_dependencies or assembled_error else ("success" if successful_roots else "failed"),
+            "bundle_report_file": str(bundle_report_path) if bundle_report_path.is_file() else None,
+            "bundle_summary": {
+                "successful_root_assets": successful_roots,
+                "failed_root_assets": failed_roots,
+                "failed_dependencies": failed_dependencies,
+                "unsupported_entries": len(bundle_report.get("unsupported", [])),
+                "assembled_avatar_error": assembled.get("error") if isinstance(assembled, dict) else None,
+            },
+            "blender_outputs": glb_outputs,
+            "blender_ready_files": outputs,
+        })
+        if bundle_proc.returncode and not report.get("bundle_summary", {}).get("successful_root_assets"):
+            report["error_category"] = "bundle_download_failed"
+            report["error"] = (bundle_proc.stderr or bundle_proc.stdout or "Bundle downloader failed without details")[-2500:]
+        _write_asset_report(out_dir, args.asset_id, report)
+        if bundle_proc.stdout:
+            print(bundle_proc.stdout[-6000:])
+        if bundle_proc.stderr:
+            print(bundle_proc.stderr[-2500:], file=sys.stderr)
+        return 1 if bundle_proc.returncode or not successful_roots else 0
 
     try:
         model_bytes, model_type, model_host = fetch_asset(args.asset_id, key, args.version)
     except (requests.RequestException, RuntimeError) as exc:
+        category = getattr(exc, "category", "asset_download_failed")
+        report.update({
+            "asset_kind": "download-failed",
+            "download_status": "failed",
+            "error_category": category,
+            "error": str(exc),
+        })
+        _write_asset_report(out_dir, args.asset_id, report)
         print(f"Model download failed: {exc}", file=sys.stderr)
         return 1
     if not model_bytes:
-        print("Model response was empty.", file=sys.stderr)
+        report.update({
+            "asset_kind": "download-failed",
+            "download_status": "failed",
+            "error_category": "empty_asset_payload",
+            "error": "Roblox returned an empty asset payload.",
+        })
+        _write_asset_report(out_dir, args.asset_id, report)
+        print(report["error"], file=sys.stderr)
         return 1
+    report["download_status"] = "downloaded"
 
     model_ext = detect_extension(model_bytes, model_type)
     model_path = out_dir / f"asset-{args.asset_id}{model_ext}"
@@ -386,8 +701,20 @@ def main() -> int:
             blender_ready.append(str(target))
     if blender_ready: report["blender_ready_files"] = blender_ready
     report["format_support"] = {"native_blender_formats_copied_unchanged": sorted(native_exts), "static_roblox_filemesh_v1_v4_to_glb_obj": True, "roblox_filemesh_v7_draco_to_glb_obj_static": True, "rbxmx_static_baseparts": True, "rbxm_static_baseparts": True, "rbxm_meshpart_filemesh_dependencies": True, "rbxm_union_csg_geometry": False, "v7_rigging_and_facs_preserved": False, "classic_clothing_textures": True, "full_rigged_avatar_assembly": False}
-    report_path = out_dir / f"asset-{args.asset_id}-report.json"
-    report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    failed_dependencies = [
+        dependency for dependency in report.get("dependencies", [])
+        if isinstance(dependency, dict) and dependency.get("error")
+    ]
+    if failed_dependencies:
+        report["failed_dependency_count"] = len(failed_dependencies)
+        report["download_status"] = "partial"
+        if report.get("asset_kind") in {"3d-model", "3d-accessory"}:
+            report["asset_kind"] = report["asset_kind"] + "-partial"
+    elif report.get("error"):
+        report["download_status"] = "partial"
+    else:
+        report["download_status"] = "success"
+    _write_asset_report(out_dir, args.asset_id, report)
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 1 if report.get("error") else 0
 

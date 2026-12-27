@@ -35,7 +35,7 @@ def rebase_download_paths(value, asset_id: str, key: str | None = None):
     path_fields = {
         "file", "model_file", "mesh_file", "texture_file", "clothing_image",
         "clothing_image_source", "blender_outputs", "blender_ready_files",
-        "image_files", "texture_candidates_not_assigned", "files",
+        "image_files", "texture_candidates_not_assigned", "files", "bundle_report_file",
     }
     is_path_field = key in path_fields or (isinstance(key, str) and key.endswith(("_file", "_path")))
     if isinstance(value, str) and is_path_field and value.replace("\\", "/").startswith("downloads/"):
@@ -71,6 +71,7 @@ def main() -> int:
             shutil.rmtree(work)
         work.mkdir(parents=True)
         shutil.copy2("download_asset.py", work / "download_asset.py")
+        shutil.copy2("download_bundle.py", work / "download_bundle.py")
         shutil.copy2("convert_roblox_mesh.py", work / "convert_roblox_mesh.py")
         shutil.copy2("convert_roblox_model.py", work / "convert_roblox_model.py")
         command = [sys.executable, "download_asset.py", "--asset-id", asset_id, "--asset-kind", args.asset_kind]
@@ -105,25 +106,78 @@ def main() -> int:
                 asset_report = json.loads(asset_report_path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
                 asset_report = {}
+        if not asset_report:
+            # Never leave a crashed/timed-out child process represented only by a log.
+            failure_text = (proc.stderr or proc.stdout or "Downloader exited before writing its report.")[-3000:]
+            asset_report = {
+                "asset_id": asset_id,
+                "asset_kind": "download-failed",
+                "download_status": "failed",
+                "error_category": "downloader_crash_or_timeout",
+                "error": failure_text,
+            }
+            asset_report_path.write_text(
+                json.dumps(asset_report, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
         conversion = asset_report.get("conversion_status") or (asset_report.get("model_conversion") or {}).get("conversion_status")
-        status = "failed" if proc.returncode else ("partial" if conversion == "partial" or str(asset_report.get("asset_kind", "")).endswith("-partial") else "success")
+        download_status = asset_report.get("download_status")
+        asset_kind = str(asset_report.get("asset_kind") or "")
+        is_partial = (
+            download_status == "partial"
+            or conversion == "partial"
+            or asset_kind.endswith("-partial")
+            or asset_kind == "bundle-partial"
+        )
+        is_failed = (
+            proc.returncode != 0
+            or download_status == "failed"
+            or asset_kind == "download-failed"
+            or bool(asset_report.get("error") and not is_partial)
+        )
+        status = "failed" if is_failed else ("partial" if is_partial else "success")
+        metadata = asset_report.get("item_metadata") or {}
         result = {
             "asset_id": asset_id,
             "status": status,
             "return_code": proc.returncode,
+            "download_status": download_status,
+            "request_type": asset_report.get("request_type") or metadata.get("kind"),
+            "item_name": metadata.get("name"),
+            "asset_type": metadata.get("asset_type_name") or metadata.get("asset_type"),
+            "asset_type_id": metadata.get("asset_type") if isinstance(metadata.get("asset_type"), int) else None,
+            "error_category": asset_report.get("error_category"),
             "conversion_status": conversion,
             "files": sorted(str(p.relative_to(target)) for p in target.rglob("*") if p.is_file()),
         }
-        if proc.returncode:
-            result["error"] = (proc.stderr or proc.stdout or "Downloader exited without details")[-3000:]
+        if status != "success":
+            result["error"] = (
+                asset_report.get("error")
+                or proc.stderr
+                or proc.stdout
+                or "Downloader exited without a detailed report."
+            )[-3000:]
         results.append(result)
-        print(f"[{result['status'].upper()}] {asset_id}: {len(result['files'])} output file(s)")
+        print(
+            f"[{result['status'].upper()}] {asset_id}: "
+            f"type={result.get('request_type') or 'unknown'}, "
+            f"{len(result['files'])} output file(s), "
+            f"error={result.get('error_category') or 'none'}"
+        )
     summary = {
         "requested_unique_ids": len(ids),
         "successful": sum(x.get("status") == "success" for x in results),
         "partial": sum(x.get("status") == "partial" for x in results),
         "failed": sum(x.get("status") == "failed" for x in results),
         "invalid": sum(x.get("status") == "invalid" for x in results),
+        "by_request_type": {
+            kind: sum(x.get("request_type") == kind for x in results)
+            for kind in sorted({x.get("request_type") for x in results if x.get("request_type")})
+        },
+        "by_error_category": {
+            category: sum(x.get("error_category") == category for x in results)
+            for category in sorted({x.get("error_category") for x in results if x.get("error_category")})
+        },
         "results": results,
     }
     (root / "batch-summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
