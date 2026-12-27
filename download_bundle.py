@@ -650,8 +650,6 @@ def main() -> int:
             "status":"not_applicable",
             "reason":"The bundle is explicitly typed DynamicHead and contains a head item, not the 15 R15 body parts. No body was fabricated.",
         }
-        for mood in mood_assets:
-            report["blender_ready_files"].append(mood["source_file"])
     else:
         try:
             assembled_report = assemble_avatar_from_bundle(a.bundle_id, details, report, out)
