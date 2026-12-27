@@ -487,8 +487,7 @@ def main() -> int:
             name=item.get("name") or f"asset-{item['id']}"
             asset_type=item.get("assetType")
             is_dynamic_head = (
-                bundle_type == "DynamicHead"
-                or asset_type == 79
+                asset_type == 79
                 or "dynamic head" in name.lower()
             )
             roots.append({
