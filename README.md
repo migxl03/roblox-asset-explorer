@@ -4,12 +4,15 @@ Search the official Roblox Creator Store from GitHub Actions using your Roblox O
 
 ## Setup
 
-1. In Roblox Creator Dashboard, create an API key with **Creator Store Product → Read** permission.
-2. In this GitHub repository, open **Settings → Secrets and variables → Actions**.
-3. Create a repository secret named `ROBLOX_API_KEY` and paste the key there. Never commit the key or put it in source code.
-4. Open the **Actions** tab and select **Search Roblox Creator Store**.
-5. Press **Run workflow**, enter a search phrase (for example `messy hair`), choose a category, and run it.
-6. When it finishes, open the run and download the `creator-store-results` artifact.
+1. In Roblox Creator Dashboard, create an API key with **Creator Store Product → Read** (`creator-store-product:read`) for Marketplace/Creator Store metadata.
+2. Add the **Asset Delivery** permission/scope **`legacy-asset:manage`** to the same key. This is required to obtain downloadable asset locations through the authenticated Asset Delivery API; Creator Store Product Read alone does not grant file-download access.
+3. In this GitHub repository, open **Settings → Secrets and variables → Actions**.
+4. Create a repository secret named `ROBLOX_API_KEY` and paste the key there. Never commit the key or put it in source code.
+5. Open the **Actions** tab and select **Search Roblox Creator Store**.
+6. Press **Run workflow**, enter a search phrase (for example `messy hair`), choose a category, and run it.
+7. When it finishes, open the run and download the `creator-store-results` artifact.
+
+**Important:** searching and reading an item's metadata are separate from downloading its original bytes. The downloader now identifies Avatar Marketplace assets, bundles, and Creator Store assets before selecting a route. A private, removed, moderated, or otherwise inaccessible asset is reported as unavailable; the tool does not bypass Roblox permissions. When Asset Delivery returns an authorization/permission error, check that the key has `legacy-asset:manage` and that Roblox grants that key access to the asset.
 
 ## What it does
 
@@ -71,7 +74,9 @@ Open **Actions → Download Roblox Asset → Run workflow**. Leave **Search all*
 
 The batch downloader removes duplicates, validates each ID, downloads each item independently into `downloads/<asset-id>/`, and writes `downloads/batch-summary.json` plus a per-item `download.log`. A failed item does not prevent the remaining IDs from being attempted. Up to 50 unique IDs are accepted per run. Leave bundle fields blank for ordinary asset IDs; bundle IDs are a separate optional input.
 
-The selected **Asset format** applies to every ID. Use `auto` for normal assets; select a classic clothing type only when the IDs are classic shirt, T-shirt, or pants assets. The workflow uploads the results as one ZIP artifact.
+The selected **Asset format** applies to every ID. Use `auto` for normal mixed inputs; Asset Explorer queries catalog metadata and routes Marketplace Assets, Marketplace Bundles, and Creator Store assets separately. Select a classic clothing type only when all IDs are classic shirt, T-shirt, or pants assets. The workflow uploads the results as one ZIP artifact.
+
+Each ID gets an `asset-<id>-report.json` even when its first download request fails. The batch summary includes detected item type, asset type, status, conversion status, error category, and a concise error message. This prevents a failed API response from disappearing into an unhelpful single-line log.
 
 
 ## Static Roblox model conversion
