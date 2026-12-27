@@ -9,9 +9,9 @@ on:
         default: false
         type: boolean
       asset_ids:
-        description: "IDs preloaded below; edit or paste comma-separated IDs"
+        description: "Mixed Marketplace/Creator Store asset or bundle IDs; auto-detected before download"
         required: false
-        default: "1389688960, 1389696322, 89989996917798, 5057028564, 104517099, 9881067261"
+        default: "264333966910875, 265310879287668, 750195, 41689447375282, 186221017051617, 260159555240965, 121245305704928, 259997686535488, 190061944847728, 96645450147831, 11625159656805"
         type: string
       asset_id:
         description: "Roblox asset ID (leave blank when using a share URL)"
