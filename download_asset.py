@@ -497,18 +497,25 @@ def main() -> int:
         item_rows = bundle_report.get("items", [])
         failed_roots = sum(bool(row.get("error")) for row in item_rows if isinstance(row, dict))
         successful_roots = sum(not row.get("error") for row in item_rows if isinstance(row, dict))
+        failed_dependencies = sum(
+            bool(dependency.get("error"))
+            for row in item_rows if isinstance(row, dict)
+            for dependency in row.get("dependencies", [])
+            if isinstance(dependency, dict)
+        )
         assembled = bundle_report.get("assembled_avatar", {})
         assembled_error = bool(isinstance(assembled, dict) and assembled.get("error"))
         outputs = bundle_report.get("blender_ready_files", [])
         glb_outputs = [value for value in outputs if isinstance(value, str) and value.lower().endswith(".glb")]
-        bundle_status = "bundle-partial" if failed_roots or assembled_error or bundle_report.get("unsupported") else "bundle"
+        bundle_status = "bundle-partial" if failed_roots or failed_dependencies or assembled_error or bundle_report.get("unsupported") else "bundle"
         report.update({
             "asset_kind": bundle_status,
-            "download_status": "partial" if failed_roots or assembled_error else ("success" if successful_roots else "failed"),
+            "download_status": "partial" if failed_roots or failed_dependencies or assembled_error else ("success" if successful_roots else "failed"),
             "bundle_report_file": str(bundle_report_path) if bundle_report_path.is_file() else None,
             "bundle_summary": {
                 "successful_root_assets": successful_roots,
                 "failed_root_assets": failed_roots,
+                "failed_dependencies": failed_dependencies,
                 "unsupported_entries": len(bundle_report.get("unsupported", [])),
                 "assembled_avatar_error": assembled.get("error") if isinstance(assembled, dict) else None,
             },
