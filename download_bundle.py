@@ -51,6 +51,16 @@ def bundle_details(bundle_id: str) -> dict:
         return data
     raise RuntimeError(f"Bundle details request failed after retries: HTTP {getattr(response, 'status_code', 'unknown')}")
 
+def _is_dynamic_head_asset(asset_type, name: str) -> bool:
+    normalized = re.sub(r"[^a-z0-9]", "", str(asset_type or "").lower())
+    return normalized in {"79", "dynamichead"} or "dynamic head" in str(name or "").lower()
+
+
+def _is_default_mood_asset(asset_type, name: str) -> bool:
+    normalized = re.sub(r"[^a-z0-9]", "", str(asset_type or "").lower())
+    return normalized in {"78", "defaultmood"} or "default mood" in str(name or "").lower()
+
+
 def refs_in(data: bytes) -> list[str]:
     pats=(rb"rbxassetid://([0-9]+)",rb"(?:https?://)?(?:www\\.)?roblox\\.com/asset/\\?id=([0-9]+)")
     refs={m.decode("ascii") for p in pats for m in re.findall(p,data,flags=re.I)}
@@ -486,10 +496,7 @@ def main() -> int:
         if typ=="Asset" and str(item.get("id","")).isdigit():
             name=item.get("name") or f"asset-{item['id']}"
             asset_type=item.get("assetType")
-            is_dynamic_head = (
-                asset_type == 79
-                or "dynamic head" in name.lower()
-            )
+            is_dynamic_head = _is_dynamic_head_asset(asset_type, name)
             roots.append({
                 "id":str(item["id"]),
                 "name":name,
@@ -631,7 +638,7 @@ def main() -> int:
         mood_assets=[
             {"asset_id":row["id"],"name":row["name"],"source_file":row.get("source_file")}
             for row in report["items"]
-            if row.get("asset_type") == 78 and row.get("source_file")
+            if _is_default_mood_asset(row.get("asset_type"), row.get("name")) and row.get("source_file")
         ]
         report["dynamic_head_export"]={
             "kind":"dynamic-head",
