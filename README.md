@@ -79,6 +79,20 @@ The selected **Asset format** applies to every ID. Use `auto` for normal mixed i
 Each ID gets an `asset-<id>-report.json` even when its first download request fails. The batch summary includes detected item type, asset type, status, conversion status, error category, and a concise error message. This prevents a failed API response from disappearing into an unhelpful single-line log.
 
 
+## One-click Blender package
+
+After a batch download, Asset Explorer creates **one file**: `ROBLOX-ASSETS-BLENDER-READY.zip`. This is the only artifact to download when you want to use the results in Blender.
+
+Inside the ZIP:
+- `Heads/`: validated `.glb` head meshes (for the DynamicHead IDs supplied in the workflow).
+- `Textures/`: texture images when the source asset supplies them; the GLB also embeds its texture when supported.
+- `Roblox-Originals/`: original RBXM/FileMesh and related source files, including Default Mood sources, kept as source backups.
+- `manifest.json` and `LEEME.txt`: item list, validation details, unavailable IDs, and simple Blender import instructions.
+
+**Important for these 11 IDs:** Roblox identifies nine of the requested items as DynamicHead bundles. They are heads, not full-body avatars. The GLBs contain the static head geometry and texture. Facial bones, skin weights, FACS poses, and animated Default Mood behavior are not currently transferred into GLB animation/shape keys; their original Roblox files are kept in `Roblox-Originals/`. The two IDs Roblox reports as not found are listed in the manifest and are not replaced with invented geometry.
+
+To use a head, unzip the package, open Blender, choose **File → Import → glTF 2.0**, and select a file from `Heads/`.
+
 ## Static Roblox model conversion
 
 The model converter accepts text RBXMX and binary RBXM files. Binary RBXM is identified by its full magic header (it must not be treated as XML merely because the signature begins with `<roblox`). The downloader scans decompressed binary Content properties for `MeshId` and `TextureID` references, downloads those dependencies, and passes the dependency folder to the model converter.

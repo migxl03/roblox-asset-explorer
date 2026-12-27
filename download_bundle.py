@@ -51,6 +51,16 @@ def bundle_details(bundle_id: str) -> dict:
         return data
     raise RuntimeError(f"Bundle details request failed after retries: HTTP {getattr(response, 'status_code', 'unknown')}")
 
+def _is_dynamic_head_asset(asset_type, name: str) -> bool:
+    normalized = re.sub(r"[^a-z0-9]", "", str(asset_type or "").lower())
+    return normalized in {"79", "dynamichead"} or "dynamic head" in str(name or "").lower()
+
+
+def _is_default_mood_asset(asset_type, name: str) -> bool:
+    normalized = re.sub(r"[^a-z0-9]", "", str(asset_type or "").lower())
+    return normalized in {"78", "defaultmood"} or "default mood" in str(name or "").lower()
+
+
 def refs_in(data: bytes) -> list[str]:
     pats=(rb"rbxassetid://([0-9]+)",rb"(?:https?://)?(?:www\\.)?roblox\\.com/asset/\\?id=([0-9]+)")
     refs={m.decode("ascii") for p in pats for m in re.findall(p,data,flags=re.I)}
@@ -464,13 +474,47 @@ def main() -> int:
     except Exception as e: print(f"Bundle lookup failed: {e}",file=sys.stderr); return 1
     (out/f"bundle-{a.bundle_id}-details.json").write_text(json.dumps(details,ensure_ascii=False,indent=2),encoding="utf-8")
     roots=[]
-    report={"request_type":"bundle","bundle_id":a.bundle_id,"bundle_name":details.get("name"),"items":[],"downloads":[],"blender_ready_files":[],"unsupported":[]}
+    bundle_type = details.get("bundleType") or "Unknown"
+    showcase_outfit_id = next(
+        (str(item.get("id")) for item in details.get("items", [])
+         if item.get("type") == "UserOutfit" and str(item.get("id", "")).isdigit()),
+        None,
+    )
+    report={
+        "request_type":"bundle",
+        "bundle_id":a.bundle_id,
+        "bundle_name":details.get("name"),
+        "bundle_type":bundle_type,
+        "showcase_outfit_id":showcase_outfit_id,
+        "items":[],
+        "downloads":[],
+        "blender_ready_files":[],
+        "unsupported":[],
+    }
     for item in details["items"]:
         typ=item.get("type")
         if typ=="Asset" and str(item.get("id","")).isdigit():
-            roots.append({"id":str(item["id"]),"name":item.get("name") or f"asset-{item['id']}"})
+            name=item.get("name") or f"asset-{item['id']}"
+            asset_type=item.get("assetType")
+            is_dynamic_head = _is_dynamic_head_asset(asset_type, name)
+            roots.append({
+                "id":str(item["id"]),
+                "name":name,
+                "asset_type":asset_type,
+                "supports_head_shapes":item.get("supportsHeadShapes"),
+                "is_dynamic_head":is_dynamic_head,
+            })
+        elif typ == "UserOutfit":
+            # This is the marketplace preview outfit pointer, not a downloadable
+            # body-part asset. DynamicHead bundles intentionally remain head-only.
+            continue
         else:
-            report["unsupported"].append({"id":item.get("id"),"name":item.get("name"),"type":typ,"reason":"This bundle entry is not an independently downloadable Asset."})
+            report["unsupported"].append({
+                "id":item.get("id"),
+                "name":item.get("name"),
+                "type":typ,
+                "reason":"This bundle entry is not a directly downloadable Asset.",
+            })
     if not roots: print("No downloadable Asset entries were returned for this bundle.",file=sys.stderr); return 1
 
     downloaded={}
@@ -485,16 +529,26 @@ def main() -> int:
         return info
 
     for root in roots:
-        row={"id":root["id"],"name":root["name"],"dependencies":[]}
+        row={
+            "id":root["id"],
+            "name":root["name"],
+            "asset_type":root.get("asset_type"),
+            "supports_head_shapes":root.get("supports_head_shapes"),
+            "is_dynamic_head":root.get("is_dynamic_head",False),
+            "dependencies":[],
+            "converted_meshes":[],
+        }
         try:
             root_info=save(root["id"],a.version)
+            row["source_file"]=root_info["file"]
             root_bytes=Path(root_info["file"]).read_bytes()
             row["referenced_asset_ids"]=refs_in(root_bytes)
             for dep_id in row["referenced_asset_ids"]:
                 if dep_id==root["id"]: continue
                 try: row["dependencies"].append(save(dep_id))
                 except Exception as e: row["dependencies"].append({"asset_id":dep_id,"error":str(e)})
-        except Exception as e: row["error"]=str(e)
+        except Exception as e:
+            row["error"]=str(e)
         report["items"].append(row)
 
     # Preserve all original files. Native interchange files are copied into a clean folder.
@@ -533,24 +587,102 @@ def main() -> int:
                     shutil.copy2(shared_mtl,item_mtl)
                     obj_text=obj_path.read_text(encoding="utf-8",errors="replace")
                     obj_path.write_text(obj_text.replace("mtllib material.mtl",f"mtllib {item_mtl.name}"),encoding="utf-8")
-                outputs=[str(out/f"{name}.glb"),str(obj_path),str(item_mtl)]
+                glb_path=out/f"{name}.glb"
+                outputs=[str(glb_path),str(obj_path),str(item_mtl)]
                 texture_output=out/f"{name}-texture.png"
                 if texture_output.exists(): outputs.append(str(texture_output))
                 report["blender_ready_files"].extend(outputs)
+                conversion_report_path=out/f"{name}-conversion-report.json"
+                conversion_report={}
+                if conversion_report_path.is_file():
+                    conversion_report=json.loads(conversion_report_path.read_text(encoding="utf-8"))
+                row.setdefault("converted_meshes",[]).append({
+                    "mesh_asset_id":mesh["asset_id"],
+                    "mesh_file":mesh["file"],
+                    "texture_file":str(texture_output) if texture_output.exists() else (texture["file"] if texture else None),
+                    "source_texture_file":texture["file"] if texture else None,
+                    "glb_file":str(glb_path),
+                    "obj_file":str(obj_path),
+                    "mtl_file":str(item_mtl),
+                    "vertices":conversion_report.get("vertices"),
+                    "triangles":conversion_report.get("lod0_triangles"),
+                    "mesh_version":conversion_report.get("source_mesh_version"),
+                    "glb_reopened_and_validated":conversion_report.get("glb_reopened_and_validated",False),
+                    "glb_embedded_texture_validated":conversion_report.get("glb_embedded_texture_validated",False),
+                    "skinning_chunk_present":conversion_report.get("skinning_chunk_present",False),
+                    "facs_chunk_present":conversion_report.get("facs_chunk_present",False),
+                    "static_pose_only":conversion_report.get("static_pose_only",False),
+                    "facial_skinning_and_facs_exported":conversion_report.get("facial_skinning_and_facs_exported",False),
+                })
             except Exception as e:
                 report["unsupported"].append({"file":mesh["file"],"reason":f"Conversion failed: {e}"})
 
-    try:
-        assembled_report = assemble_avatar_from_bundle(a.bundle_id, details, report, out)
-        report["assembled_avatar"] = assembled_report
-        report["blender_ready_files"].append(assembled_report["combined_glb"])
-        report["blender_ready_files"].extend(part["file"] for part in assembled_report["parts"])
-    except Exception as exc:
-        report["assembled_avatar"] = {"error": str(exc)}
-        report["unsupported"].append({"reason": f"Avatar assembly failed: {exc}"})
+    if bundle_type == "DynamicHead":
+        exported_heads=[]
+        for row in report["items"]:
+            if not row.get("is_dynamic_head"):
+                continue
+            for converted in row.get("converted_meshes",[]):
+                glb_file=converted.get("glb_file")
+                if not glb_file or not Path(glb_file).is_file() or not converted.get("glb_reopened_and_validated"):
+                    continue
+                exported_heads.append({
+                    "name":row["name"],
+                    "source_asset_id":row["id"],
+                    **converted,
+                    "source_files":[
+                        path for path in
+                        [row.get("source_file"), converted.get("mesh_file"), converted.get("source_texture_file"), converted.get("texture_file")]
+                        if path and Path(path).is_file()
+                    ],
+                })
+        mood_assets=[
+            {"asset_id":row["id"],"name":row["name"],"source_file":row.get("source_file")}
+            for row in report["items"]
+            if _is_default_mood_asset(row.get("asset_type"), row.get("name")) and row.get("source_file")
+        ]
+        report["dynamic_head_export"]={
+            "kind":"dynamic-head",
+            "head_count":len(exported_heads),
+            "heads":exported_heads,
+            "glb_outputs":[head["glb_file"] for head in exported_heads],
+            "texture_outputs":[head["texture_file"] for head in exported_heads if head.get("texture_file")],
+            "mood_assets":mood_assets,
+            "body_included":False,
+            "static_glb_reopened_and_validated":bool(exported_heads) and all(head["glb_reopened_and_validated"] for head in exported_heads),
+            "facial_skinning_and_facs_preserved":False,
+            "note":"This is a DynamicHead bundle, not a full-body avatar. GLBs contain the static head geometry and texture; Roblox facial bones, skin weights, FACS poses and mood animation data are retained only in the original source assets where present, not converted into GLB animation.",
+        }
+        report["assembled_avatar"]={
+            "status":"not_applicable",
+            "reason":"The bundle is explicitly typed DynamicHead and contains a head item, not the 15 R15 body parts. No body was fabricated.",
+        }
+    else:
+        try:
+            assembled_report = assemble_avatar_from_bundle(a.bundle_id, details, report, out)
+            report["assembled_avatar"] = assembled_report
+            report["blender_ready_files"].append(assembled_report["combined_glb"])
+            report["blender_ready_files"].extend(part["file"] for part in assembled_report["parts"])
+        except Exception as exc:
+            report["assembled_avatar"] = {"error": str(exc)}
+            report["unsupported"].append({"reason": f"Avatar assembly failed: {exc}"})
 
-    report["format_support"]={"original_payloads_preserved":True,"native_blender_formats":sorted(native),"static_roblox_filemesh_v1_v4":True,"static_roblox_filemesh_v7_draco":True,"v7_geometry_exported_static_when_skinning_present":True,"rigging_and_facial_animation_preserved":False,"automatic_full_rig_assembly":False}
-    report["note"]="Each bundle Asset is downloaded with its referenced dependencies. Static FileMesh v1-v4 and Draco-compressed v7 geometry are exported to GLB and OBJ/MTL, with PNG textures when available. For v7 meshes, geometry, UVs and normals are decoded; SKINNING/FACS chunks are detected but rigging and facial animation are not yet transferred into GLB. Other recognized Blender interchange files are preserved and copied unchanged. This does not claim a fully rigged assembled avatar or Blender-app launch validation."
+    report["format_support"]={
+        "original_payloads_preserved":True,
+        "native_blender_formats":sorted(native),
+        "static_roblox_filemesh_v1_v5_to_glb_obj":True,
+        "static_roblox_filemesh_v7_draco_to_glb_obj":True,
+        "dynamic_head_static_geometry_exported":bundle_type=="DynamicHead",
+        "dynamic_head_facial_skinning_and_facs_to_glb":False,
+        "rigging_and_facial_animation_preserved":False,
+        "automatic_full_rig_assembly":bundle_type!="DynamicHead",
+    }
+    report["note"]=(
+        "DynamicHead bundles are exported as standalone head GLBs with their texture, not incorrectly assembled as complete R15 characters. "
+        "The GLB is a static pose; facial skeleton, skin weights, FACS poses and mood animation are retained only in source Roblox files. "
+        "Other bundles are assembled as R15 only when all 15 original MeshParts and attachment relationships are available. "
+        "All downloaded original assets are preserved."
+    )
     successful_roots = sum(not row.get("error") for row in report["items"])
     failed_roots = sum(bool(row.get("error")) for row in report["items"])
     failed_dependencies = sum(
@@ -574,6 +706,12 @@ def main() -> int:
         report["conversion_status"] = "complete"
     (out/f"bundle-{a.bundle_id}-report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
     print(json.dumps(report,ensure_ascii=False,indent=2))
+    expected_heads = sum(bool(row.get("is_dynamic_head")) for row in report["items"])
+    exported_heads = int((report.get("dynamic_head_export") or {}).get("head_count", 0))
+    if failed_roots or failed_dependencies or report["unsupported"]:
+        return 1
+    if bundle_type == "DynamicHead" and exported_heads != expected_heads:
+        return 1
     return 0 if successful_roots else 1
 
 if __name__=="__main__": raise SystemExit(main())

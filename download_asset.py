@@ -506,19 +506,41 @@ def main() -> int:
         assembled = bundle_report.get("assembled_avatar", {})
         assembled_error = bool(isinstance(assembled, dict) and assembled.get("error"))
         outputs = bundle_report.get("blender_ready_files", [])
-        glb_outputs = [value for value in outputs if isinstance(value, str) and value.lower().endswith(".glb")]
-        bundle_status = "bundle-partial" if failed_roots or failed_dependencies or assembled_error or bundle_report.get("unsupported") else "bundle"
+        dynamic_head = bundle_report.get("dynamic_head_export")
+        is_dynamic_head_bundle = bundle_report.get("bundle_type") == "DynamicHead"
+        expected_heads = sum(bool(row.get("is_dynamic_head")) for row in item_rows if isinstance(row, dict))
+        exported_heads = int((dynamic_head or {}).get("head_count", 0)) if isinstance(dynamic_head, dict) else 0
+        glb_outputs = (
+            list(dynamic_head.get("glb_outputs", []))
+            if is_dynamic_head_bundle and isinstance(dynamic_head, dict)
+            else [value for value in outputs if isinstance(value, str) and value.lower().endswith(".glb")]
+        )
+        dynamic_head_failed = is_dynamic_head_bundle and (expected_heads == 0 or exported_heads < expected_heads)
+        has_unsupported = bool(bundle_report.get("unsupported"))
+        if is_dynamic_head_bundle:
+            bundle_status = "dynamic-head" if not (
+                failed_roots or failed_dependencies or dynamic_head_failed or has_unsupported
+            ) else "dynamic-head-partial"
+        else:
+            bundle_status = "bundle-partial" if failed_roots or failed_dependencies or assembled_error or has_unsupported else "bundle"
+        is_partial = failed_roots or failed_dependencies or assembled_error or dynamic_head_failed or has_unsupported
+        download_status = "success" if not is_partial and (exported_heads if is_dynamic_head_bundle else successful_roots) else (
+            "partial" if (exported_heads if is_dynamic_head_bundle else successful_roots) else "failed"
+        )
         report.update({
             "asset_kind": bundle_status,
-            "download_status": "partial" if failed_roots or failed_dependencies or assembled_error else ("success" if successful_roots else "failed"),
+            "download_status": download_status,
             "bundle_report_file": str(bundle_report_path) if bundle_report_path.is_file() else None,
             "bundle_summary": {
                 "successful_root_assets": successful_roots,
                 "failed_root_assets": failed_roots,
                 "failed_dependencies": failed_dependencies,
+                "expected_dynamic_heads": expected_heads if is_dynamic_head_bundle else None,
+                "exported_dynamic_heads": exported_heads if is_dynamic_head_bundle else None,
                 "unsupported_entries": len(bundle_report.get("unsupported", [])),
                 "assembled_avatar_error": assembled.get("error") if isinstance(assembled, dict) else None,
             },
+            "dynamic_head_export": dynamic_head,
             "blender_outputs": glb_outputs,
             "blender_ready_files": outputs,
         })
@@ -530,7 +552,7 @@ def main() -> int:
             print(bundle_proc.stdout[-6000:])
         if bundle_proc.stderr:
             print(bundle_proc.stderr[-2500:], file=sys.stderr)
-        return 1 if bundle_proc.returncode or not successful_roots else 0
+        return 1 if bundle_proc.returncode or not successful_roots or download_status == "failed" else 0
 
     try:
         model_bytes, model_type, model_host = fetch_asset(args.asset_id, key, args.version)

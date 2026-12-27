@@ -127,10 +127,7 @@ def _parse_v7(data):
     normal_attr = getattr(decoded, "normals", None)
     normals = np.asarray(normal_attr, dtype=np.float32) if normal_attr is not None else None
     if normals is None or normals.shape != pos.shape:
-        normals = np.asarray(
-            trimesh.Trimesh(vertices=pos, faces=faces, process=False).vertex_normals,
-            dtype=np.float32,
-        )
+        normals = compute_vertex_normals(pos, faces)
     if len(uv) != len(pos):
         raise ValueError("Draco UV count mismatch")
 
@@ -179,6 +176,168 @@ def _parse_v2_v3(data, version):
     used=np.unique(faces); remap=np.full(nv,-1,dtype=np.int64); remap[used]=np.arange(len(used))
     return version,pos[used],normals[used],uv[used],remap[faces],lods,{"draco_decoded":False,"chunk_names":[],"skinning_chunk_present":False,"facs_chunk_present":False,"rigging_preserved":False,"uv_attribute_present":True,"normals_attribute_present":True}
 
+
+
+def compute_vertex_normals(positions, faces):
+    """Compute stable area-weighted normals using NumPy only (no SciPy dependency)."""
+    positions = np.asarray(positions, dtype=np.float64)
+    faces = np.asarray(faces, dtype=np.int64)
+    normals = np.zeros_like(positions, dtype=np.float64)
+    if faces.size:
+        triangles = positions[faces]
+        face_normals = np.cross(
+            triangles[:, 1] - triangles[:, 0],
+            triangles[:, 2] - triangles[:, 0],
+        )
+        np.add.at(normals, faces[:, 0], face_normals)
+        np.add.at(normals, faces[:, 1], face_normals)
+        np.add.at(normals, faces[:, 2], face_normals)
+    lengths = np.linalg.norm(normals, axis=1)
+    valid = lengths > 1e-12
+    normals[valid] /= lengths[valid, None]
+    normals[~valid] = (0.0, 0.0, 1.0)
+    return normals.astype(np.float32)
+
+
+def _parse_v5(data, version):
+    """Decode Roblox FileMesh v5.00/v5.01 static geometry and LOD0.
+
+    Layout is the 32-byte v5 header, 40-byte vertices, optional 8-byte
+    envelopes per vertex, triangle indices, LOD table, bones, bone-name
+    buffer, subsets, unused padding, then FACS payload. Facial bones/weights
+    and FACS are diagnosed but not baked into this static GLB export.
+    """
+    nl = data.find(b"\n")
+    if nl < 0:
+        raise ValueError("Missing Roblox mesh header")
+    offset = nl + 1
+    if offset + 32 > len(data):
+        raise ValueError("Truncated v5 mesh header")
+
+    (
+        header_size, lod_type, vertex_count, face_count, lod_count, bone_count,
+        bone_name_size, subset_count, high_quality_lods, unused_padding,
+        facs_data_format, facs_data_size,
+    ) = struct.unpack_from("<HHIIHHIHBBII", data, offset)
+
+    if header_size != 32:
+        raise ValueError(f"Invalid v5 header size: {header_size}")
+    if not vertex_count or not face_count:
+        raise ValueError("v5 mesh contains no vertices or faces")
+    if vertex_count > 10_000_000 or face_count > 20_000_000:
+        raise ValueError("v5 mesh declares unreasonable geometry counts")
+    if lod_count > 256 or bone_count > 65535 or subset_count > 65535:
+        raise ValueError("v5 mesh declares unreasonable rig/LOD counts")
+
+    cursor = offset + header_size
+    vertex_bytes = vertex_count * 40
+    if cursor + vertex_bytes > len(data):
+        raise ValueError("Truncated v5 vertex buffer")
+    raw_vertices = np.ndarray(
+        (vertex_count, 8), dtype="<f4", buffer=data,
+        offset=cursor, strides=(40, 4),
+    ).copy()
+    positions = raw_vertices[:, :3]
+    normals = raw_vertices[:, 3:6]
+    uv = raw_vertices[:, 6:8]
+    cursor += vertex_bytes
+
+    envelope_bytes = vertex_count * 8 if bone_count else 0
+    if cursor + envelope_bytes > len(data):
+        raise ValueError("Truncated v5 skinning envelope buffer")
+    cursor += envelope_bytes
+
+    face_bytes = face_count * 12
+    if cursor + face_bytes > len(data):
+        raise ValueError("Truncated v5 face buffer")
+    all_faces = np.frombuffer(
+        data, dtype="<u4", count=face_count * 3, offset=cursor
+    ).reshape((-1, 3)).astype(np.int64)
+    cursor += face_bytes
+
+    if lod_count:
+        lod_bytes = lod_count * 4
+        if cursor + lod_bytes > len(data):
+            raise ValueError("Truncated v5 LOD table")
+        lod_offsets = np.frombuffer(
+            data, dtype="<u4", count=lod_count, offset=cursor
+        ).astype(np.int64).tolist()
+        cursor += lod_bytes
+        if len(lod_offsets) < 2:
+            raise ValueError(f"v5 LOD table must contain at least two offsets: {lod_offsets}")
+        if not any(lod_offsets):
+            # Some dynamic heads ship a zero-filled LOD table despite a valid
+            # face buffer. Keep the full source geometry rather than exporting
+            # an empty head or silently dropping the asset.
+            lod_offsets = [0, face_count]
+            lod_start, lod_end = 0, face_count
+            lod_fallback = True
+        else:
+            if lod_offsets[0] != 0 or lod_offsets[-1] != face_count:
+                raise ValueError(f"Invalid v5 LOD boundaries for {face_count} faces: {lod_offsets}")
+            if any(a >= b for a, b in zip(lod_offsets, lod_offsets[1:])):
+                raise ValueError(f"v5 LOD offsets are not strictly increasing: {lod_offsets}")
+            lod_start, lod_end = lod_offsets[0], lod_offsets[1]
+            lod_fallback = False
+    else:
+        lod_offsets = [0, face_count]
+        lod_start, lod_end = 0, face_count
+
+    # The remaining sections are not needed to render the neutral/static pose,
+    # but their declared sizes are validated so corrupted files are not accepted.
+    bones_bytes = bone_count * 60
+    if cursor + bones_bytes > len(data):
+        raise ValueError("Truncated v5 bone table")
+    cursor += bones_bytes
+
+    if cursor + bone_name_size > len(data):
+        raise ValueError("Truncated v5 bone-name buffer")
+    cursor += bone_name_size
+
+    subsets_bytes = subset_count * 72
+    if cursor + subsets_bytes > len(data):
+        raise ValueError("Truncated v5 mesh-subset table")
+    cursor += subsets_bytes + unused_padding + facs_data_size
+    if cursor != len(data):
+        raise ValueError(
+            f"v5 file size mismatch: parser consumed {cursor} of {len(data)} bytes"
+        )
+
+    faces = all_faces[lod_start:lod_end].copy()
+    if faces.size == 0 or faces.min() < 0 or faces.max() >= vertex_count:
+        raise ValueError("Invalid v5 LOD0 face indices")
+    if not np.isfinite(positions).all():
+        raise ValueError("v5 positions contain NaN or infinity")
+    if not np.isfinite(uv).all():
+        raise ValueError("v5 UV coordinates contain NaN or infinity")
+    if normals.shape != positions.shape or not np.isfinite(normals).all():
+        normals = compute_vertex_normals(positions, faces)
+
+    metadata = {
+        "draco_decoded": False,
+        "chunk_names": [],
+        "skinning_chunk_present": bool(bone_count),
+        "facs_chunk_present": bool(facs_data_size),
+        "rigging_preserved": False,
+        "uv_attribute_present": True,
+        "normals_attribute_present": True,
+        "source_triangle_count": int(face_count),
+        "exported_triangle_count": int(len(faces)),
+        "selected_lod_index": 0,
+        "selected_lod_face_range": [int(lod_start), int(lod_end)],
+        "lod_offsets": [int(value) for value in lod_offsets],
+        "lod_count": max(0, len(lod_offsets) - 1),
+        "lod_fallback_to_full_geometry": bool(lod_fallback),
+        "bone_count": int(bone_count),
+        "mesh_subset_count": int(subset_count),
+        "facs_data_format": int(facs_data_format),
+        "facs_data_size": int(facs_data_size),
+        "facial_skinning_and_facs_exported": False,
+        "static_pose_only": bool(bone_count or facs_data_size),
+    }
+    return version, positions, normals, uv, faces, lod_offsets, metadata
+
+
 def parse_mesh(path):
     path = Path(path)
     data = path.read_bytes()
@@ -194,6 +353,8 @@ def parse_mesh(path):
         parsed = _parse_v1(data, version)
     elif version in ("version 2.00", "version 3.00", "version 3.01"):
         parsed = _parse_v2_v3(data, version)
+    elif version in ("version 5.00", "version 5.01"):
+        parsed = _parse_v5(data, version)
     elif version == "version 7.00":
         parsed = _parse_v7(data)
     elif version in ("version 4.00", "version 4.01"):
@@ -250,10 +411,7 @@ def parse_mesh(path):
     if not np.isfinite(uv).all():
         raise ValueError("Mesh UV coordinates contain NaN or infinite values")
     if normals is None or normals.shape != positions.shape or not np.isfinite(normals).all():
-        normals = np.asarray(
-            trimesh.Trimesh(vertices=positions, faces=faces, process=False).vertex_normals,
-            dtype=np.float32,
-        )
+        normals = compute_vertex_normals(positions, faces)
         metadata = {**metadata, "normals_recomputed_due_to_invalid_data": True}
     if normals.shape != positions.shape or not np.isfinite(normals).all():
         raise ValueError("Mesh normals could not be validated or recomputed")
