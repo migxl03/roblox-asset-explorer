@@ -36,6 +36,7 @@ def rebase_download_paths(value, asset_id: str, key: str | None = None):
         "file", "model_file", "mesh_file", "texture_file", "clothing_image",
         "clothing_image_source", "blender_outputs", "blender_ready_files",
         "image_files", "texture_candidates_not_assigned", "files", "bundle_report_file",
+        "glb_outputs", "texture_outputs", "source_files",
     }
     is_path_field = key in path_fields or (isinstance(key, str) and key.endswith(("_file", "_path")))
     if isinstance(value, str) and is_path_field and value.replace("\\", "/").startswith("downloads/"):
