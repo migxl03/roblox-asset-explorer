@@ -553,15 +553,22 @@ def main() -> int:
     report["note"]="Each bundle Asset is downloaded with its referenced dependencies. Static FileMesh v1-v4 and Draco-compressed v7 geometry are exported to GLB and OBJ/MTL, with PNG textures when available. For v7 meshes, geometry, UVs and normals are decoded; SKINNING/FACS chunks are detected but rigging and facial animation are not yet transferred into GLB. Other recognized Blender interchange files are preserved and copied unchanged. This does not claim a fully rigged assembled avatar or Blender-app launch validation."
     successful_roots = sum(not row.get("error") for row in report["items"])
     failed_roots = sum(bool(row.get("error")) for row in report["items"])
+    failed_dependencies = sum(
+        bool(dependency.get("error"))
+        for row in report["items"]
+        for dependency in row.get("dependencies", [])
+        if isinstance(dependency, dict)
+    )
     report["download_summary"] = {
         "total_root_assets": len(report["items"]),
         "successful_root_assets": successful_roots,
         "failed_root_assets": failed_roots,
+        "failed_dependencies": failed_dependencies,
         "downloaded_payloads": len(report["downloads"]),
         "unsupported_entries": len(report["unsupported"]),
         "blender_ready_files": len(report["blender_ready_files"]),
     }
-    if failed_roots or report["unsupported"]:
+    if failed_roots or failed_dependencies or report["unsupported"]:
         report["conversion_status"] = "partial" if successful_roots else "failed"
     else:
         report["conversion_status"] = "complete"
