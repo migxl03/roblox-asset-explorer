@@ -418,24 +418,130 @@ def main() -> int:
             return 1
     if not args.asset_id.isdigit() or (args.version and not args.version.isdigit()):
         parser.error("Asset ID and version must be numeric.")
-    key = os.environ.get("ROBLOX_API_KEY")
+    key = os.environ.get("ROBLOX_API_KEY", "")
+    out_dir = Path("downloads")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    report: dict = {
+        "asset_id": args.asset_id,
+        "version": args.version or None,
+        "asset_kind_requested": args.asset_kind,
+        "dependencies": [],
+        "download_status": "starting",
+    }
+    downloaded_files: list[Path] = []
+
     if not key:
-        print("Missing ROBLOX_API_KEY Actions secret.", file=sys.stderr)
+        report.update({
+            "asset_kind": "download-failed",
+            "download_status": "failed",
+            "error_category": "missing_api_key",
+            "error": "Missing ROBLOX_API_KEY Actions secret.",
+        })
+        _write_asset_report(out_dir, args.asset_id, report)
+        print(report["error"], file=sys.stderr)
         return 2
 
-    out_dir = Path("downloads")
-    out_dir.mkdir(exist_ok=True)
-    report: dict = {"asset_id": args.asset_id, "version": args.version or None, "asset_kind_requested": args.asset_kind, "dependencies": []}
-    downloaded_files: list[Path] = []
+    try:
+        item_metadata = classify_asset_id(args.asset_id, key)
+        report["item_metadata"] = item_metadata
+        report["request_type"] = item_metadata.get("kind", "unknown")
+    except Exception as exc:
+        # Metadata lookup is diagnostic only. Do not block a valid asset download
+        # merely because one of Roblox's catalog endpoints is temporarily down.
+        report["item_metadata"] = {
+            "kind": "unknown",
+            "lookup_error": f"{type(exc).__name__}: {exc}",
+        }
+
+    if report.get("request_type") == "avatar-marketplace-bundle":
+        bundle_script = Path(__file__).resolve().with_name("download_bundle.py")
+        if not bundle_script.is_file():
+            report.update({
+                "asset_kind": "download-failed",
+                "download_status": "failed",
+                "error_category": "missing_bundle_downloader",
+                "error": "This ID is a Roblox bundle, but download_bundle.py was not packaged with the batch job.",
+            })
+            _write_asset_report(out_dir, args.asset_id, report)
+            print(report["error"], file=sys.stderr)
+            return 1
+        command = [sys.executable, str(bundle_script), "--bundle-id", args.asset_id]
+        if args.version:
+            command.extend(["--version", args.version])
+        try:
+            bundle_proc = subprocess.run(command, text=True, capture_output=True, timeout=900)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            report.update({
+                "asset_kind": "download-failed",
+                "download_status": "failed",
+                "error_category": "bundle_downloader_error",
+                "error": f"Bundle downloader failed: {type(exc).__name__}: {exc}",
+            })
+            _write_asset_report(out_dir, args.asset_id, report)
+            print(report["error"], file=sys.stderr)
+            return 1
+        bundle_report_path = out_dir / f"bundle-{args.asset_id}-report.json"
+        bundle_report = {}
+        if bundle_report_path.is_file():
+            try:
+                bundle_report = json.loads(bundle_report_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                bundle_report = {}
+        item_rows = bundle_report.get("items", [])
+        failed_roots = sum(bool(row.get("error")) for row in item_rows if isinstance(row, dict))
+        successful_roots = sum(not row.get("error") for row in item_rows if isinstance(row, dict))
+        assembled = bundle_report.get("assembled_avatar", {})
+        assembled_error = bool(isinstance(assembled, dict) and assembled.get("error"))
+        outputs = bundle_report.get("blender_ready_files", [])
+        glb_outputs = [value for value in outputs if isinstance(value, str) and value.lower().endswith(".glb")]
+        bundle_status = "bundle-partial" if failed_roots or assembled_error or bundle_report.get("unsupported") else "bundle"
+        report.update({
+            "asset_kind": bundle_status,
+            "download_status": "partial" if failed_roots or assembled_error else ("success" if successful_roots else "failed"),
+            "bundle_report_file": str(bundle_report_path) if bundle_report_path.is_file() else None,
+            "bundle_summary": {
+                "successful_root_assets": successful_roots,
+                "failed_root_assets": failed_roots,
+                "unsupported_entries": len(bundle_report.get("unsupported", [])),
+                "assembled_avatar_error": assembled.get("error") if isinstance(assembled, dict) else None,
+            },
+            "blender_outputs": glb_outputs,
+            "blender_ready_files": outputs,
+        })
+        if bundle_proc.returncode and not report.get("bundle_summary", {}).get("successful_root_assets"):
+            report["error_category"] = "bundle_download_failed"
+            report["error"] = (bundle_proc.stderr or bundle_proc.stdout or "Bundle downloader failed without details")[-2500:]
+        _write_asset_report(out_dir, args.asset_id, report)
+        if bundle_proc.stdout:
+            print(bundle_proc.stdout[-6000:])
+        if bundle_proc.stderr:
+            print(bundle_proc.stderr[-2500:], file=sys.stderr)
+        return 1 if bundle_proc.returncode or not successful_roots else 0
 
     try:
         model_bytes, model_type, model_host = fetch_asset(args.asset_id, key, args.version)
     except (requests.RequestException, RuntimeError) as exc:
+        category = getattr(exc, "category", "asset_download_failed")
+        report.update({
+            "asset_kind": "download-failed",
+            "download_status": "failed",
+            "error_category": category,
+            "error": str(exc),
+        })
+        _write_asset_report(out_dir, args.asset_id, report)
         print(f"Model download failed: {exc}", file=sys.stderr)
         return 1
     if not model_bytes:
-        print("Model response was empty.", file=sys.stderr)
+        report.update({
+            "asset_kind": "download-failed",
+            "download_status": "failed",
+            "error_category": "empty_asset_payload",
+            "error": "Roblox returned an empty asset payload.",
+        })
+        _write_asset_report(out_dir, args.asset_id, report)
+        print(report["error"], file=sys.stderr)
         return 1
+    report["download_status"] = "downloaded"
 
     model_ext = detect_extension(model_bytes, model_type)
     model_path = out_dir / f"asset-{args.asset_id}{model_ext}"
@@ -581,8 +687,8 @@ def main() -> int:
             blender_ready.append(str(target))
     if blender_ready: report["blender_ready_files"] = blender_ready
     report["format_support"] = {"native_blender_formats_copied_unchanged": sorted(native_exts), "static_roblox_filemesh_v1_v4_to_glb_obj": True, "roblox_filemesh_v7_draco_to_glb_obj_static": True, "rbxmx_static_baseparts": True, "rbxm_static_baseparts": True, "rbxm_meshpart_filemesh_dependencies": True, "rbxm_union_csg_geometry": False, "v7_rigging_and_facs_preserved": False, "classic_clothing_textures": True, "full_rigged_avatar_assembly": False}
-    report_path = out_dir / f"asset-{args.asset_id}-report.json"
-    report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    report["download_status"] = "success" if not report.get("error") else "partial"
+    _write_asset_report(out_dir, args.asset_id, report)
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 1 if report.get("error") else 0
 
