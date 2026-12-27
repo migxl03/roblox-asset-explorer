@@ -169,7 +169,7 @@ def fetch_asset(asset_id: str, key: str, version: str = "") -> tuple[bytes, str,
 
 def _catalog_item_details(asset_id: str, item_type: str) -> tuple[dict | None, str | None]:
     """Resolve Avatar Marketplace asset/bundle metadata without scraping Roblox pages."""
-    url = CATALOG_ITEM_URL.format(asset_id=asset_id)
+    url = CATALOG_ITEM_URL.format(asset_id=asset_id) + f"?itemType={item_type}"
     response = _request_with_retry(
         url,
         headers={"Accept": "application/json", "User-Agent": "RobloxAssetExplorer/1.0"},
@@ -277,13 +277,27 @@ def extract_referenced_asset_ids(model_path: Path, model_bytes: bytes) -> tuple[
             from rbxm_parser import BinaryRbxmParser
             parser = BinaryRbxmParser.from_file(model_path)
 
-            def collect(value) -> None:
+            visited_containers: set[int] = set()
+
+            def collect(value, depth: int = 0) -> None:
+                # Binary RBXM parsers may expose parent/child back-references.
+                # Track container identity and cap depth to prevent recursion loops.
+                if depth > 64:
+                    return
                 if isinstance(value, dict):
+                    identity = id(value)
+                    if identity in visited_containers:
+                        return
+                    visited_containers.add(identity)
                     for nested in value.values():
-                        collect(nested)
-                elif isinstance(value, (list, tuple)):
+                        collect(nested, depth + 1)
+                elif isinstance(value, (list, tuple, set)):
+                    identity = id(value)
+                    if identity in visited_containers:
+                        return
+                    visited_containers.add(identity)
                     for nested in value:
-                        collect(nested)
+                        collect(nested, depth + 1)
                 elif isinstance(value, str):
                     matches = re.findall(
                         r"rbxassetid://([0-9]+)|(?:https?://)?(?:www\.)?roblox\.com/asset/\?id=([0-9]+)",
