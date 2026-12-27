@@ -106,6 +106,20 @@ def main() -> int:
                 asset_report = json.loads(asset_report_path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
                 asset_report = {}
+        if not asset_report:
+            # Never leave a crashed/timed-out child process represented only by a log.
+            failure_text = (proc.stderr or proc.stdout or "Downloader exited before writing its report.")[-3000:]
+            asset_report = {
+                "asset_id": asset_id,
+                "asset_kind": "download-failed",
+                "download_status": "failed",
+                "error_category": "downloader_crash_or_timeout",
+                "error": failure_text,
+            }
+            asset_report_path.write_text(
+                json.dumps(asset_report, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
         conversion = asset_report.get("conversion_status") or (asset_report.get("model_conversion") or {}).get("conversion_status")
         download_status = asset_report.get("download_status")
         asset_kind = str(asset_report.get("asset_kind") or "")
