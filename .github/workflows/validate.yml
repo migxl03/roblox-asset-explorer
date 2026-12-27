@@ -7,6 +7,7 @@ on:
     paths:
       - "**.py"
       - "requirements.txt"
+      - "package_blender_ready.py"
       - ".github/workflows/**"
   pull_request:
     paths:
@@ -77,15 +78,6 @@ jobs:
           print(f"Bundle {bundle}: validated all {result['part_count']} aligned R15 body parts -> {combined}")
           PY
           done
-      - name: Upload assembled avatar integration artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: assembled-man-woman-avatars
-          path: integration/
-          if-no-files-found: error
-          retention-days: 7
-
-
   model-integration:
     needs: validate
     if: github.event_name == 'push'
@@ -154,19 +146,9 @@ jobs:
           done
           python validate_glb.py "${files[@]}" --report downloads/glb-validation.json
 
-      - name: Upload real-model integration artifacts
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: six-real-roblox-model-integration
-          path: downloads/
-          if-no-files-found: warn
-          retention-days: 7
-
   marketplace-batch-diagnostics:
     needs: validate
     if: github.event_name == 'push'
-    continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -181,6 +163,26 @@ jobs:
           ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
         run: |
           python download_batch.py --ids "264333966910875,265310879287668,750195,41689447375282,186221017051617,260159555240965,121245305704928,259997686535488,190061944847728,96645450147831,11625159656805" --asset-kind auto
+      - name: Build one Blender-ready ZIP
+        run: |
+          python package_blender_ready.py --root downloads --output downloads/ROBLOX-ASSETS-BLENDER-READY.zip
+      - name: Validate the final package
+        run: |
+          python - <<'PY'
+          import json, pathlib, zipfile
+          path = pathlib.Path("downloads/ROBLOX-ASSETS-BLENDER-READY.zip")
+          if not path.is_file() or path.stat().st_size == 0:
+              raise SystemExit("Blender-ready ZIP was not created.")
+          with zipfile.ZipFile(path) as archive:
+              manifest = json.loads(archive.read("manifest.json"))
+              heads = [item for item in manifest.get("assets", []) if item.get("kind") == "dynamic-head"]
+              glbs = [name for name in archive.namelist() if name.startswith("Heads/") and name.endswith(".glb")]
+              if len(heads) < 7 or len(glbs) != len(heads):
+                  raise SystemExit(f"Expected at least 7 validated dynamic heads; found heads={len(heads)}, GLBs={len(glbs)}")
+              if not any(name == "LEEME.txt" for name in archive.namelist()):
+                  raise SystemExit("The ZIP is missing LEEME.txt.")
+              print(f"Package verified: {len(heads)} DynamicHead GLBs, {path.stat().st_size} bytes.")
+          PY
       - name: Print per-ID diagnosis
         if: always()
         run: |
@@ -198,11 +200,11 @@ jobs:
                   f"{item.get('error_category')} | {item.get('error', '')[:350]}"
               )
           PY
-      - name: Upload per-ID diagnostics and any downloaded files
-        if: always()
+      - name: Upload the single Blender-ready package
+        if: always() && hashFiles('downloads/ROBLOX-ASSETS-BLENDER-READY.zip') != ''
         uses: actions/upload-artifact@v4
         with:
-          name: requested-marketplace-id-diagnostics
-          path: downloads/
-          if-no-files-found: warn
+          name: ROBLOX-ASSETS-BLENDER-READY
+          path: downloads/ROBLOX-ASSETS-BLENDER-READY.zip
+          if-no-files-found: error
           retention-days: 14
