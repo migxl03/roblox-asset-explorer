@@ -699,6 +699,12 @@ def main() -> int:
         report["conversion_status"] = "complete"
     (out/f"bundle-{a.bundle_id}-report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
     print(json.dumps(report,ensure_ascii=False,indent=2))
+    expected_heads = sum(bool(row.get("is_dynamic_head")) for row in report["items"])
+    exported_heads = int((report.get("dynamic_head_export") or {}).get("head_count", 0))
+    if failed_roots or failed_dependencies or report["unsupported"]:
+        return 1
+    if bundle_type == "DynamicHead" and exported_heads != expected_heads:
+        return 1
     return 0 if successful_roots else 1
 
 if __name__=="__main__": raise SystemExit(main())
