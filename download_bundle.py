@@ -600,6 +600,7 @@ def main() -> int:
                     "mesh_asset_id":mesh["asset_id"],
                     "mesh_file":mesh["file"],
                     "texture_file":str(texture_output) if texture_output.exists() else (texture["file"] if texture else None),
+                    "source_texture_file":texture["file"] if texture else None,
                     "glb_file":str(glb_path),
                     "obj_file":str(obj_path),
                     "mtl_file":str(item_mtl),
@@ -631,7 +632,7 @@ def main() -> int:
                     **converted,
                     "source_files":[
                         path for path in
-                        [row.get("source_file"), converted.get("mesh_file"), converted.get("texture_file")]
+                        [row.get("source_file"), converted.get("mesh_file"), converted.get("source_texture_file"), converted.get("texture_file")]
                         if path and Path(path).is_file()
                     ],
                 })
