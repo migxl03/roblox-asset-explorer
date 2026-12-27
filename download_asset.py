@@ -694,7 +694,19 @@ def main() -> int:
             blender_ready.append(str(target))
     if blender_ready: report["blender_ready_files"] = blender_ready
     report["format_support"] = {"native_blender_formats_copied_unchanged": sorted(native_exts), "static_roblox_filemesh_v1_v4_to_glb_obj": True, "roblox_filemesh_v7_draco_to_glb_obj_static": True, "rbxmx_static_baseparts": True, "rbxm_static_baseparts": True, "rbxm_meshpart_filemesh_dependencies": True, "rbxm_union_csg_geometry": False, "v7_rigging_and_facs_preserved": False, "classic_clothing_textures": True, "full_rigged_avatar_assembly": False}
-    report["download_status"] = "success" if not report.get("error") else "partial"
+    failed_dependencies = [
+        dependency for dependency in report.get("dependencies", [])
+        if isinstance(dependency, dict) and dependency.get("error")
+    ]
+    if failed_dependencies:
+        report["failed_dependency_count"] = len(failed_dependencies)
+        report["download_status"] = "partial"
+        if report.get("asset_kind") in {"3d-model", "3d-accessory"}:
+            report["asset_kind"] = report["asset_kind"] + "-partial"
+    elif report.get("error"):
+        report["download_status"] = "partial"
+    else:
+        report["download_status"] = "success"
     _write_asset_report(out_dir, args.asset_id, report)
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 1 if report.get("error") else 0
