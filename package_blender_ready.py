@@ -10,6 +10,9 @@ import struct
 import zipfile
 from pathlib import Path, PurePosixPath
 
+import numpy as np
+import trimesh
+
 
 def safe_name(value: str, fallback: str = "roblox-asset") -> str:
     value = re.sub(r"[^\w.-]+", "-", str(value or "").strip(), flags=re.UNICODE)
@@ -52,11 +55,32 @@ def validate_glb(path: Path) -> dict:
     mesh_count = len(document.get("meshes", []))
     if mesh_count < 1:
         raise ValueError(f"{path.name} contains no glTF meshes")
+    scene = trimesh.load(path, force="scene", process=False)
+    geometries = list(scene.geometry.values())
+    if not geometries:
+        raise ValueError(f"{path.name} reopened but contains no mesh geometry")
+    vertex_count = 0
+    triangle_count = 0
+    for geometry in geometries:
+        vertices = np.asarray(geometry.vertices)
+        faces = np.asarray(geometry.faces)
+        if vertices.ndim != 2 or vertices.shape[1] != 3 or len(vertices) == 0:
+            raise ValueError(f"{path.name} contains an empty/invalid vertex buffer")
+        if faces.ndim != 2 or faces.shape[1] != 3 or len(faces) == 0:
+            raise ValueError(f"{path.name} contains an empty/invalid triangle buffer")
+        if not np.isfinite(vertices).all() or faces.min() < 0 or faces.max() >= len(vertices):
+            raise ValueError(f"{path.name} contains invalid coordinates or face indices")
+        vertex_count += int(len(vertices))
+        triangle_count += int(len(faces))
     return {
         "bytes": len(data),
         "mesh_count": mesh_count,
         "node_count": len(document.get("nodes", [])),
+        "vertices": vertex_count,
+        "triangles": triangle_count,
         "embedded_images": len(document.get("images", [])),
+        "reopened_by_trimesh": True,
+        "finite_geometry_validated": True,
     }
 
 
@@ -171,6 +195,8 @@ def package(root: Path, output: Path) -> dict:
                 continue
 
             texture = resolve_report_path(item.get("texture_ref"), project_root, root, report_dir)
+            if texture and glb_validation["embedded_images"] < 1:
+                raise RuntimeError(f"{glb.name} has an external texture source but no embedded GLB image.")
             texture_arc = None
             if texture:
                 texture_arc = f"Textures/{name}--{asset_tag}{texture.suffix.lower()}"
