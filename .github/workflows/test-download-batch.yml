@@ -19,6 +19,7 @@ on:
       - "tests/test_search_download_batch.py"
       - "tests/test_creator_store_api_retry.py"
       - "tests/test_dynamic_head_mesh_v5.py"
+      - "tests/test_dynamic_head_bundle_classification.py"
       - "tests/test_package_blender_ready.py"
       - ".github/workflows/test-download-batch.yml"
   pull_request:
