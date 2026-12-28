@@ -116,6 +116,22 @@ def download_face_thumbnails(
         endpoint_errors.append(f"bundles endpoint: {type(exc).__name__}: {exc}")
 
     selected: dict[str, tuple[str, str]] = {}
+    # Thumbnail generation may be queued. Poll Pending bundle thumbnails briefly.
+    pending_bundles = [asset_id for asset_id in ids if bundle_rows.get(asset_id, {}).get("state") == "Pending"]
+    for _ in range(4):
+        if not pending_bundles:
+            break
+        time.sleep(1)
+        try:
+            bundle_rows.update(_query_rows(session, "/v1/bundles/thumbnails", "bundleIds", pending_bundles))
+        except (requests.RequestException, ValueError, json.JSONDecodeError) as exc:
+            endpoint_errors.append(f"bundle thumbnail polling: {type(exc).__name__}: {exc}")
+            break
+        pending_bundles = [
+            asset_id for asset_id in pending_bundles
+            if bundle_rows.get(asset_id, {}).get("state") == "Pending"
+        ]
+
     missing = []
     for asset_id in ids:
         row = bundle_rows.get(asset_id, {})
@@ -133,6 +149,22 @@ def download_face_thumbnails(
                 image_url = row.get("imageUrl")
                 if row.get("state") == "Completed" and isinstance(image_url, str) and image_url.startswith("https://"):
                     selected[asset_id] = ("asset", image_url)
+            pending_assets = [asset_id for asset_id in missing if asset_rows.get(asset_id, {}).get("state") == "Pending"]
+            for _ in range(4):
+                if not pending_assets:
+                    break
+                time.sleep(1)
+                refreshed = _query_rows(session, "/v1/assets", "assetIds", pending_assets)
+                asset_rows.update(refreshed)
+                for asset_id in pending_assets:
+                    row = asset_rows.get(asset_id, {})
+                    image_url = row.get("imageUrl")
+                    if row.get("state") == "Completed" and isinstance(image_url, str) and image_url.startswith("https://"):
+                        selected[asset_id] = ("asset", image_url)
+                pending_assets = [
+                    asset_id for asset_id in pending_assets
+                    if asset_id not in selected and asset_rows.get(asset_id, {}).get("state") == "Pending"
+                ]
         except (requests.RequestException, ValueError, json.JSONDecodeError) as exc:
             endpoint_errors.append(f"assets endpoint: {type(exc).__name__}: {exc}")
 
@@ -187,7 +219,8 @@ def main() -> int:
         print("No face IDs were provided.", file=sys.stderr)
         return 2
     result = download_face_thumbnails(ids, args.out_dir)
-    return 0 if result["downloaded"] else 1
+    # Preserve per-ID errors and allow packaging to continue even when Roblox has no public thumbnail.
+    return 0
 
 
 if __name__ == "__main__":
