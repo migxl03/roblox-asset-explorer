@@ -74,24 +74,28 @@ Open **Actions → Download Roblox Asset → Run workflow**. Leave **Search all*
 
 The batch downloader removes duplicates, validates each ID, downloads each item independently into `downloads/<asset-id>/`, and writes `downloads/batch-summary.json` plus a per-item `download.log`. A failed item does not prevent the remaining IDs from being attempted. Up to 50 unique IDs are accepted per run. Leave bundle fields blank for ordinary asset IDs; bundle IDs are a separate optional input.
 
-The selected **Asset format** applies to every ID. Use `auto` for normal mixed inputs; Asset Explorer queries catalog metadata and routes Marketplace Assets, Marketplace Bundles, and Creator Store assets separately. Select a classic clothing type only when all IDs are classic shirt, T-shirt, or pants assets. The workflow uploads the results as one ZIP artifact.
+The selected **Asset format** applies to every ID. Use `auto` for normal mixed inputs; Asset Explorer queries catalog metadata and routes Marketplace Assets, Marketplace Bundles, Creator Store assets, classic clothing images, and face decals separately. Hair assets continue through the 3D mesh converter. The workflow uploads the results as one ZIP artifact.
 
 Each ID gets an `asset-<id>-report.json` even when its first download request fails. The batch summary includes detected item type, asset type, status, conversion status, error category, and a concise error message. This prevents a failed API response from disappearing into an unhelpful single-line log.
 
 
 ## One-click Blender package
 
-After a batch download, Asset Explorer creates **one file**: `ROBLOX-ASSETS-BLENDER-READY.zip`. This is the only artifact to download when you want to use the results in Blender.
+After a mixed batch download, Asset Explorer creates one file: `ROBLOX-ASSETS-BLENDER-READY.zip`. This is the only artifact to download for the prepared results.
 
-Inside the ZIP:
-- `Heads/`: validated `.glb` head meshes (for the DynamicHead IDs supplied in the workflow).
-- `Textures/`: texture images when the source asset supplies them; the GLB also embeds its texture when supported.
-- `Roblox-Originals/`: original RBXM/FileMesh and related source files, including Default Mood sources, kept as source backups.
-- `manifest.json` and `LEEME.txt`: item list, validation details, unavailable IDs, and simple Blender import instructions.
+The ZIP separates the actual asset types:
+- `Hair/`: real static hair meshes as GLB, with their texture embedded when Roblox supplies it.
+- `Clothing/`: classic clothing PNG textures/templates. These are 2D images, not standalone 3D clothes; apply them to a compatible avatar/body UV layout.
+- `Faces/`: face PNG/decal textures. These are 2D images, not 3D heads or complete avatars.
+- `Heads/`: separately exported DynamicHead meshes from applicable bundles.
+- `Models/`: other supported static 3D models.
+- `manifest.json` and `LEEME.txt`: file inventory, validation, and import instructions. Unavailable items and partial downloads are reported; the downloader never fabricates a replacement mesh or image.
 
-**Important for these 11 IDs:** Roblox identifies nine of the requested items as DynamicHead bundles. They are heads, not full-body avatars. The GLBs contain the static head geometry and texture. Facial bones, skin weights, FACS poses, and animated Default Mood behavior are not currently transferred into GLB animation/shape keys; their original Roblox files are kept in `Roblox-Originals/`. The two IDs Roblox reports as not found are listed in the manifest and are not replaced with invented geometry.
+For the current mixed batch of 18 user-selected IDs, the categories are six hair items, six clothing items, and six face images. Asset type metadata determines the route for future IDs; the current list also has an explicit category map so the assets are not accidentally classified as generic models. The workflow validates the expected 6/6/6 result before marking the integration job successful.
 
-To use a head, unzip the package, open Blender, choose **File → Import → glTF 2.0**, and select a file from `Heads/`.
+To use hair in Blender, unzip the package, open Blender, choose **File → Import → glTF 2.0**, and select a file in `Hair/`. For clothing and face PNGs, load the image as a texture/decal on a compatible body/head UV layout. They are not imported as meshes.
+
+The GLB validation reopens files with trimesh and checks geometry and embedded texture data. This is file-level validation, not a claim that Blender itself launched for every item. Static exports do not preserve Roblox scripts, runtime behavior, constraints, rig weights, or facial animation data unless a specific converter path documents otherwise.
 
 ## Static Roblox model conversion
 
