@@ -326,8 +326,10 @@ def package(root: Path, output: Path) -> dict:
             if isinstance(item, dict) and item.get("asset_id") is not None
         }
         included_ids = {str(item.get("id")) for item in included}
-        for face_id, expected_category in KNOWN_CATEGORIES.items():
-            if expected_category != "Faces" or face_id in included_ids:
+        face_ids = {asset_id for asset_id, asset_category in KNOWN_CATEGORIES.items() if asset_category == "Faces"}
+        face_ids.update(thumbnail_results)
+        for face_id in sorted(face_ids):
+            if face_id in included_ids:
                 continue
             thumbnail_path = root / "face-thumbnails" / f"{face_id}.png"
             thumb_result = thumbnail_results.get(face_id, {})
