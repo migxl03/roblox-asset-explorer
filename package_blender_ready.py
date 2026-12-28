@@ -215,7 +215,7 @@ def package(root: Path, output: Path) -> dict:
 
             # Keep the previously supported DynamicHead route intact.
             dynamic = report.get("dynamic_head_export")
-            if isinstance(dynamic, dict) and dynamic.get("heads"):
+            if category != "Faces" and isinstance(dynamic, dict) and dynamic.get("heads"):
                 row["category"] = "Heads"
                 row["kind"] = "dynamic-head"
                 row["facial_rigging_preserved"] = False
@@ -260,7 +260,17 @@ def package(root: Path, output: Path) -> dict:
 
             # Faces and clothing are images. Never convert them into fake geometry.
             if category in {"Clothing", "Faces"}:
-                image_refs = _image_refs(report)
+                face_thumbnail = root / "face-thumbnails" / f"{asset_id}.png"
+                if category == "Faces":
+                    image_refs = [str(face_thumbnail)] if face_thumbnail.is_file() else (
+                        report.get("face_images") or report.get("face_image") or []
+                    )
+                    if isinstance(image_refs, str):
+                        image_refs = [image_refs]
+                    if face_thumbnail.is_file():
+                        row["status"] = "thumbnail-success"
+                else:
+                    image_refs = _image_refs(report)
                 for index, image_ref in enumerate(image_refs, start=1):
                     source = resolve_report_path(image_ref, project_root, root, report_path.parent)
                     if source is None:
@@ -273,7 +283,7 @@ def package(root: Path, output: Path) -> dict:
                         archive_name = f"{folder}/{name}--{tag}{suffix}.png"
                         if _copy_file(archive, temporary, archive_name, added):
                             row["files"].append({
-                                "type": "clothing-texture" if category == "Clothing" else "face-image",
+                                "type": "clothing-texture" if category == "Clothing" else ("face-thumbnail" if source == face_thumbnail else "face-image"),
                                 "path": archive_name, "width": info["width"],
                                 "height": info["height"], "bytes": info["bytes"],
                             })
@@ -283,7 +293,7 @@ def package(root: Path, output: Path) -> dict:
                     row["notes"].append("No downloadable source image/texture was found; no placeholder was generated.")
 
             # Hair and 3D models must contain real, validated GLB geometry.
-            if category in {"Hair", "Models"} or report.get("dynamic_head_export"):
+            if category in {"Hair", "Models"} or (category != "Faces" and report.get("dynamic_head_export")):
                 for index, glb_ref in enumerate(_glb_refs(report), start=1):
                     source = resolve_report_path(glb_ref, project_root, root, report_path.parent)
                     if source is None:
@@ -311,10 +321,72 @@ def package(root: Path, output: Path) -> dict:
                     "error_category": report.get("error_category"),
                 })
 
+        # Add face thumbnails even when Asset Delivery metadata/download failed.
+        face_thumbnail_manifest_path = root / "face-thumbnails" / "manifest.json"
+        try:
+            face_thumbnail_manifest = json.loads(face_thumbnail_manifest_path.read_text(encoding="utf-8")) if face_thumbnail_manifest_path.is_file() else {}
+        except (OSError, json.JSONDecodeError):
+            face_thumbnail_manifest = {}
+        thumbnail_results = {
+            str(item.get("asset_id")): item
+            for item in face_thumbnail_manifest.get("results", [])
+            if isinstance(item, dict) and item.get("asset_id") is not None
+        }
+        included_ids = {str(item.get("id")) for item in included}
+        face_ids: set[str] = set()
+        if face_thumbnail_manifest_path.is_file():
+            face_ids = {asset_id for asset_id, asset_category in KNOWN_CATEGORIES.items() if asset_category == "Faces"}
+            face_ids.update(thumbnail_results)
+        for face_id in sorted(face_ids):
+            if face_id in included_ids:
+                continue
+            thumbnail_path = root / "face-thumbnails" / f"{face_id}.png"
+            thumb_result = thumbnail_results.get(face_id, {})
+            if thumbnail_path.is_file():
+                display_name = f"Face {face_id}"
+                temporary = root / f"Faces-Face-{face_id}.png"
+                try:
+                    info = _copy_image_as_png(thumbnail_path, temporary)
+                    archive_name = f"Faces/Face--{face_id}.png"
+                    if _copy_file(archive, temporary, archive_name, added):
+                        included.append({
+                            "id": face_id,
+                            "name": display_name,
+                            "category": "Faces",
+                            "status": "thumbnail-success",
+                            "files": [{
+                                "type": "face-thumbnail",
+                                "path": archive_name,
+                                "width": info["width"],
+                                "height": info["height"],
+                                "bytes": info["bytes"],
+                            }],
+                            "notes": ["2D Roblox catalog/bundle thumbnail; this is not a 3D head or a UV decal texture."],
+                        })
+                        included_ids.add(face_id)
+                        issues = [item for item in issues if str(item.get("id")) != face_id]
+                except (OSError, ValueError) as exc:
+                    issues.append({
+                        "id": face_id,
+                        "name": display_name,
+                        "category": "Faces",
+                        "status": "thumbnail-invalid",
+                        "error": f"{type(exc).__name__}: {exc}",
+                    })
+            elif not any(str(item.get("id")) == face_id for item in issues):
+                # Never replace an unavailable public thumbnail with fabricated artwork.
+                issues.append({
+                    "id": face_id,
+                    "name": f"Face {face_id}",
+                    "category": "Faces",
+                    "status": "thumbnail-missing",
+                    "error": thumb_result.get("error") or "No public Roblox thumbnail was available for this ID.",
+                })
+
         for result in batch_summary.get("results", []):
             if result.get("status") != "success":
                 asset_id = str(result.get("asset_id") or result.get("input") or "")
-                if not any(str(item.get("id")) == asset_id for item in issues):
+                if asset_id not in included_ids and not any(str(item.get("id")) == asset_id for item in issues):
                     issues.append({
                         "id": asset_id, "name": result.get("item_name") or "",
                         "category": "Unclassified", "status": result.get("status"),
@@ -331,6 +403,12 @@ def package(root: Path, output: Path) -> dict:
                 for category in ("Hair", "Clothing", "Faces", "Models")
             },
             "assets": included, "issues": issues,
+            "face_thumbnail_counts": {
+                "requested": face_thumbnail_manifest.get("requested", 0),
+                "downloaded": face_thumbnail_manifest.get("downloaded", 0),
+                "failed": face_thumbnail_manifest.get("failed", 0),
+            },
+            "total_requested_count": batch_summary.get("requested_unique_ids", 0) + face_thumbnail_manifest.get("requested", 0),
             "failed_input_ids": [
                 {"asset_id": item.get("id"), "error_category": item.get("error_category"), "error": item.get("error")}
                 for item in issues
@@ -344,7 +422,7 @@ def package(root: Path, output: Path) -> dict:
             "notes": [
                 "Hair GLBs contain static geometry; rigging and animation are not assumed to be preserved.",
                 "Clothing PNGs are 2D Roblox textures/templates; apply them to a compatible avatar UV layout.",
-                "Face PNGs are 2D face/decal images, not full 3D heads or complete avatars.",
+                "Face PNGs are 2D Roblox catalog/bundle thumbnails, not 3D heads or UV decal maps.",
                 "No missing model, image or texture is replaced with invented content.",
             ],
         }
@@ -354,7 +432,7 @@ def package(root: Path, output: Path) -> dict:
 CONTENIDO
 - Hair/: pelos como modelos 3D GLB. Importa con File > Import > glTF 2.0.
 - Clothing/: camisas/ropa como texturas PNG. No son modelos 3D; aplícalas al cuerpo/avatar con UV compatible.
-- Faces/: caras como imágenes PNG. No son cabezas 3D ni personajes completos.
+- Faces/: vistas previas PNG de las caras/bundles consultadas en Roblox. No son cabezas 3D ni texturas UV/decal para aplicar automáticamente.
 - Models/ y Heads/: otros modelos estáticos GLB que se hayan validado.
 - manifest.json: recursos exportados y errores por ID.
 

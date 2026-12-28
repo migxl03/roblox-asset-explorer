@@ -162,7 +162,10 @@ jobs:
         env:
           ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
         run: |
-          python download_batch.py --ids "144076358,144076436,3670737444,398635081,382537702,4047884939,16630147,2956239660,376524487,376526888,376548738,63690008,948,949,946,962,968,299652" --asset-kind auto
+          python download_batch.py --ids "144076358,144076436,3670737444,398635081,382537702,4047884939,16630147,2956239660,376524487,376526888,376548738,63690008" --asset-kind auto
+      - name: Download the six face previews as PNG (never convert them to 3D heads)
+        run: |
+          python download_face_thumbnails.py --ids "948,949,946,962,968,299652" --out-dir downloads/face-thumbnails
       - name: Build one Blender-ready ZIP
         run: |
           python package_blender_ready.py --root downloads --output downloads/ROBLOX-ASSETS-BLENDER-READY.zip
@@ -184,12 +187,14 @@ jobs:
               hair = [name for name in names if name.startswith("Hair/") and name.endswith(".glb")]
               clothes = [name for name in names if name.startswith("Clothing/") and name.endswith(".png")]
               faces = [name for name in names if name.startswith("Faces/") and name.endswith(".png")]
-              if len(hair) != 6 or len(clothes) != 6 or len(faces) != 6 or missing_ids or bad_counts:
+              heads = [name for name in names if name.startswith("Heads/") and name.endswith(".glb")]
+              if len(hair) != 6 or len(clothes) != 6 or len(faces) != 6 or heads or missing_ids or bad_counts:
                   print("Included assets:", json.dumps(manifest.get("assets", []), ensure_ascii=False, indent=2))
                   print("Issues:", json.dumps(manifest.get("issues", []), ensure_ascii=False, indent=2))
                   raise SystemExit(
                       f"Mixed package incomplete: hair={len(hair)}/6, clothing={len(clothes)}/6, "
-                      f"faces={len(faces)}/6, missing_ids={sorted(missing_ids)}, category_counts={bad_counts}"
+                      f"faces={len(faces)}/6, unexpected_heads={heads}, "
+                    f"missing_ids={sorted(missing_ids)}, category_counts={bad_counts}"
                   )
               if "LEEME.txt" not in names:
                   raise SystemExit("The ZIP is missing LEEME.txt.")
@@ -209,6 +214,13 @@ jobs:
               raise SystemExit("Batch summary was not created.")
           summary = json.loads(summary_path.read_text(encoding="utf-8"))
           print(json.dumps({key: summary.get(key) for key in ("requested_unique_ids", "successful", "partial", "failed", "invalid", "by_request_type", "by_error_category")}, indent=2))
+          face_manifest_path = pathlib.Path("downloads/face-thumbnails/manifest.json")
+          if face_manifest_path.exists():
+              face_manifest = json.loads(face_manifest_path.read_text(encoding="utf-8"))
+              print("FACE THUMBNAILS:", json.dumps({
+                  key: face_manifest.get(key)
+                  for key in ("requested", "downloaded", "failed", "results", "endpoint_errors")
+              }, ensure_ascii=False, indent=2))
           for item in summary.get("results", []):
               print(
                   f"{item.get('asset_id')}: {item.get('status')} | "

@@ -84,16 +84,15 @@ Each ID gets an `asset-<id>-report.json` even when its first download request fa
 After a mixed batch download, Asset Explorer creates one file: `ROBLOX-ASSETS-BLENDER-READY.zip`. This is the only artifact to download for the prepared results.
 
 The ZIP separates the actual asset types:
-- `Hair/`: real static hair meshes as GLB, with their texture embedded when Roblox supplies it.
-- `Clothing/`: classic clothing PNG textures/templates. These are 2D images, not standalone 3D clothes; apply them to a compatible avatar/body UV layout.
-- `Faces/`: face PNG/decal textures. These are 2D images, not 3D heads or complete avatars.
-- `Heads/`: separately exported DynamicHead meshes from applicable bundles.
-- `Models/`: other supported static 3D models.
-- `manifest.json` and `LEEME.txt`: file inventory, validation, and import instructions. Unavailable items and partial downloads are reported; the downloader never fabricates a replacement mesh or image.
+- `Hair/`: real static hair meshes as GLB, with the texture embedded when Roblox supplies it.
+- `Clothing/`: classic clothing PNG textures/templates. These are 2D images, not standalone 3D clothes; apply them to an avatar/body with a compatible UV layout.
+- `Faces/`: 2D Roblox catalog/bundle preview thumbnails as PNG. They are visual reference images, **not** 3D heads and **not** automatically usable UV face decals.
+- `Models/` and `Heads/`: only appear for workflows that intentionally download those 3D asset types. The mixed face-preview workflow does not convert the six face IDs into 3D heads.
+- `manifest.json` and `LEEME.txt`: file inventory, validation, and import instructions. Unavailable items are listed by ID; no replacement mesh or image is fabricated.
 
-For the current mixed batch of 18 user-selected IDs, the categories are six hair items, six clothing items, and six face images. Asset type metadata determines the route for future IDs; the current list also has an explicit category map so the assets are not accidentally classified as generic models. The workflow validates the expected 6/6/6 result before marking the integration job successful.
+For this mixed batch, the 18 IDs are run in separate lanes: six hair accessories through the 3D converter, six shirts through the PNG clothing path, and six face/bundle IDs through Roblox's public Thumbnails API. The thumbnail downloader polls pending thumbnails, tries the asset-thumbnail endpoint when no bundle thumbnail is ready, and records any IDs Roblox does not expose. It does not require Asset Delivery permission for public preview images.
 
-To use hair in Blender, unzip the package, open Blender, choose **File → Import → glTF 2.0**, and select a file in `Hair/`. For clothing and face PNGs, load the image as a texture/decal on a compatible body/head UV layout. They are not imported as meshes.
+To use hair in Blender, unzip the package, open Blender, choose **File → Import → glTF 2.0**, and select a file in `Hair/`. Use the clothing PNGs as templates for compatible avatar UVs. Use face preview PNGs as visual references; they need a real face texture/UV mapping step before they can be applied to a 3D head.
 
 The GLB validation reopens files with trimesh and checks geometry and embedded texture data. This is file-level validation, not a claim that Blender itself launched for every item. Static exports do not preserve Roblox scripts, runtime behavior, constraints, rig weights, or facial animation data unless a specific converter path documents otherwise.
 
