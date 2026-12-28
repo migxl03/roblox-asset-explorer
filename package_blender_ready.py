@@ -213,6 +213,51 @@ def package(root: Path, output: Path) -> dict:
             }
             tag, name = safe_name(asset_id), safe_name(display_name)
 
+            # Keep the previously supported DynamicHead route intact.
+            dynamic = report.get("dynamic_head_export")
+            if isinstance(dynamic, dict) and dynamic.get("heads"):
+                row["category"] = "Heads"
+                row["kind"] = "dynamic-head"
+                row["facial_rigging_preserved"] = False
+                row["facs_preserved"] = bool(dynamic.get("facial_skinning_and_facs_preserved"))
+                for head_index, head in enumerate(dynamic.get("heads", []), start=1):
+                    head_name = safe_name(head.get("name") or display_name)
+                    head_tag = safe_name(head.get("source_asset_id") or asset_id)
+                    glb = resolve_report_path(head.get("glb_file"), project_root, root, report_path.parent)
+                    if glb is None:
+                        row["notes"].append(f"Missing DynamicHead GLB for {head_name}")
+                        continue
+                    try:
+                        validation = validate_glb(glb)
+                    except (OSError, ValueError, json.JSONDecodeError, struct.error) as exc:
+                        row["notes"].append(f"DynamicHead GLB validation failed: {type(exc).__name__}: {exc}")
+                        continue
+                    suffix = "" if head_index == 1 else f"-{head_index:02d}"
+                    head_arc = f"Heads/{head_name}--{head_tag}{suffix}.glb"
+                    if _copy_file(archive, glb, head_arc, added):
+                        row["files"].append({"type": "dynamic-head-glb", "path": head_arc, "validation": validation})
+                    texture = resolve_report_path(head.get("texture_file"), project_root, root, report_path.parent)
+                    if texture is not None:
+                        if validation["embedded_images"] < 1:
+                            row["notes"].append(f"{glb.name} has an external texture but no embedded GLB image.")
+                        texture_arc = f"Textures/{head_name}--{head_tag}{texture.suffix.lower()}"
+                        _copy_file(archive, texture, texture_arc, added)
+                    for source_ref in head.get("source_files") or []:
+                        source = resolve_report_path(source_ref, project_root, root, report_path.parent)
+                        if source is not None:
+                            _copy_file(archive, source, f"Roblox-Originals/{tag}/{source.name}", added)
+                for mood in dynamic.get("mood_assets") or []:
+                    source = resolve_report_path(mood.get("source_file"), project_root, root, report_path.parent)
+                    if source is not None:
+                        _copy_file(archive, source, f"Roblox-Originals/{tag}/Mood/{source.name}", added)
+                if row["files"]:
+                    included.append(row)
+                else:
+                    issues.append({"id": asset_id, "name": display_name, "category": "Heads", "status": row["status"],
+                                   "error": "; ".join(row["notes"]) or "No validated DynamicHead output.",
+                                   "error_category": report.get("error_category")})
+                continue
+
             # Faces and clothing are images. Never convert them into fake geometry.
             if category in {"Clothing", "Faces"}:
                 image_refs = _image_refs(report)
@@ -286,6 +331,10 @@ def package(root: Path, output: Path) -> dict:
                 for category in ("Hair", "Clothing", "Faces", "Models")
             },
             "assets": included, "issues": issues,
+            "failed_input_ids": [
+                {"asset_id": item.get("id"), "error_category": item.get("error_category"), "error": item.get("error")}
+                for item in issues
+            ],
             "batch_counts": {
                 "requested": batch_summary.get("requested_unique_ids"),
                 "success": batch_summary.get("successful"),
@@ -314,7 +363,7 @@ La conversión de mallas a GLB es estática; no garantiza preservar rig ni anima
 """)
 
     if not included:
-        raise RuntimeError("No se encontraron imágenes ni GLB válidos para empaquetar. Revisa los informes por ID.")
+        raise RuntimeError("No se encontraron GLB válidos ni imágenes descargables para empaquetar. Revisa los informes por ID.")
     return {
         "output": str(output), "asset_count": len(included),
         "file_count": sum(len(item["files"]) for item in included),
