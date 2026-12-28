@@ -129,7 +129,7 @@ class MixedAssetPackageTests(unittest.TestCase):
             self.assertEqual(result["category_counts"]["Faces"], 1)
             with zipfile.ZipFile(output) as archive:
                 names = set(archive.namelist())
-                self.assertIn("Faces/Face--948.png", names)
+                self.assertIn("Faces/Woman-Face--948.png", names)
                 self.assertFalse(any(name.startswith("Heads/") and name.endswith(".glb") for name in names))
                 manifest = json.loads(archive.read("manifest.json"))
                 face = next(item for item in manifest["assets"] if item["id"] == "948")
