@@ -11,7 +11,12 @@ on:
       asset_ids:
         description: "Mixed Marketplace/Creator Store asset or bundle IDs; auto-detected before download"
         required: false
-        default: "144076358,144076436,3670737444,398635081,382537702,4047884939,16630147,2956239660,376524487,376526888,376548738,63690008,948,949,946,962,968,299652"
+        default: "144076358,144076436,3670737444,398635081,382537702,4047884939,16630147,2956239660,376524487,376526888,376548738,63690008"
+        type: string
+      face_ids:
+        description: "Face/bundle IDs to download as 2D PNG previews (not 3D heads)"
+        required: false
+        default: "948,949,946,962,968,299652"
         type: string
       asset_id:
         description: "Roblox asset ID (leave blank when using a share URL)"
@@ -120,6 +125,11 @@ jobs:
           else
             echo "Provide IDs, a bundle ID, or a Marketplace URL."; exit 2
           fi
+      - name: Download face and bundle previews as PNG
+        if: ${{ !inputs.search_all && inputs.face_ids != '' }}
+        env:
+          FACE_IDS: ${{ inputs.face_ids }}
+        run: python download_face_thumbnails.py --ids "$FACE_IDS" --out-dir downloads/face-thumbnails
       - name: Package Blender-ready files
         if: always()
         run: |
