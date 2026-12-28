@@ -26,6 +26,26 @@ class FakeResponse:
         return self._payload
 
 
+class CatalogAssetKindInferenceTests(unittest.TestCase):
+    def test_classic_shirt_type_routes_to_2d_clothing(self):
+        self.assertEqual(
+            download_asset.infer_asset_kind_from_metadata({"asset_type": 11, "asset_type_name": "Shirt"}),
+            "classic-shirt",
+        )
+
+    def test_face_type_routes_to_2d_face_texture(self):
+        self.assertEqual(
+            download_asset.infer_asset_kind_from_metadata({"asset_type": 18, "asset_type_name": "Face"}),
+            "face-decal",
+        )
+
+    def test_hair_accessory_stays_on_3d_conversion_route(self):
+        self.assertEqual(
+            download_asset.infer_asset_kind_from_metadata({"asset_type": 41, "asset_type_name": "HairAccessory"}),
+            "auto",
+        )
+
+
 class AssetDeliveryDiagnosticTests(unittest.TestCase):
     def test_missing_location_reports_roblox_error_and_scope_hint(self):
         response = FakeResponse(

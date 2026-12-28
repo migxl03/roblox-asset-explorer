@@ -1,17 +1,28 @@
 #!/usr/bin/env python3
-"""Create one clean ZIP containing validated Roblox GLBs and their source textures."""
+"""Build one Blender-ready package for mixed Roblox hair, clothing, faces and models."""
 from __future__ import annotations
 
 import argparse
 import json
 import re
-import shutil
 import struct
 import zipfile
 from pathlib import Path, PurePosixPath
 
 import numpy as np
 import trimesh
+from PIL import Image
+
+# Categories for the 18 assets in the user's supplied preview sheet.
+KNOWN_CATEGORIES = {
+    "144076358": "Clothing", "144076436": "Clothing", "3670737444": "Clothing",
+    "398635081": "Clothing", "382537702": "Clothing", "4047884939": "Clothing",
+    "16630147": "Hair", "2956239660": "Hair", "376524487": "Hair",
+    "376526888": "Hair", "376548738": "Hair", "63690008": "Hair",
+    "948": "Faces", "949": "Faces", "946": "Faces", "962": "Faces",
+    "968": "Faces", "299652": "Faces",
+}
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 
 
 def safe_name(value: str, fallback: str = "roblox-asset") -> str:
@@ -24,21 +35,37 @@ def resolve_report_path(value: str | None, project_root: Path, output_root: Path
     if not value:
         return None
     candidate = Path(str(value))
-    candidates = [
-        candidate,
-        project_root / candidate,
-        report_dir / candidate.name,
-        output_root / candidate.name,
-    ]
+    candidates = [candidate, project_root / candidate, output_root / candidate.name, report_dir / candidate.name]
     for path in candidates:
         try:
             if path.is_file():
                 return path.resolve()
         except OSError:
             continue
-    # Last resort: resolve by basename only inside the current asset folder.
-    matches = list(report_dir.glob(candidate.name))
+    matches = sorted(report_dir.glob(candidate.name))
     return matches[0].resolve() if matches else None
+
+
+def _asset_type(report: dict) -> tuple[str, str]:
+    metadata = report.get("item_metadata") or {}
+    raw = metadata.get("asset_type_name") or metadata.get("asset_type") or ""
+    normalized = re.sub(r"[^a-z0-9]", "", str(raw).lower())
+    name = str(metadata.get("name") or report.get("bundle_name") or "").lower()
+    return normalized, name
+
+
+def category_for_report(report: dict) -> str:
+    asset_id = str(report.get("asset_id") or report.get("bundle_id") or "")
+    if asset_id in KNOWN_CATEGORIES:
+        return KNOWN_CATEGORIES[asset_id]
+    asset_type, name = _asset_type(report)
+    if asset_type in {"18", "face"} or "face" in name:
+        return "Faces"
+    if asset_type in {"11", "shirt", "2", "tshirt", "12", "pants"}:
+        return "Clothing"
+    if asset_type in {"41", "hairaccessory"} or "hair" in name:
+        return "Hair"
+    return "Models"
 
 
 def validate_glb(path: Path) -> dict:
@@ -52,44 +79,94 @@ def validate_glb(path: Path) -> dict:
     if json_type != b"JSON" or 20 + json_length > len(data):
         raise ValueError(f"{path.name} is missing its GLB JSON chunk")
     document = json.loads(data[20:20 + json_length].decode("utf-8").rstrip(" \t\r\n\0"))
-    mesh_count = len(document.get("meshes", []))
-    if mesh_count < 1:
+    if not document.get("meshes"):
         raise ValueError(f"{path.name} contains no glTF meshes")
     scene = trimesh.load(path, force="scene", process=False)
     geometries = list(scene.geometry.values())
     if not geometries:
         raise ValueError(f"{path.name} reopened but contains no mesh geometry")
-    vertex_count = 0
-    triangle_count = 0
+    vertex_count = triangle_count = 0
     for geometry in geometries:
         vertices = np.asarray(geometry.vertices)
         faces = np.asarray(geometry.faces)
-        if vertices.ndim != 2 or vertices.shape[1] != 3 or len(vertices) == 0:
+        if vertices.ndim != 2 or vertices.shape[1] != 3 or not len(vertices):
             raise ValueError(f"{path.name} contains an empty/invalid vertex buffer")
-        if faces.ndim != 2 or faces.shape[1] != 3 or len(faces) == 0:
+        if faces.ndim != 2 or faces.shape[1] != 3 or not len(faces):
             raise ValueError(f"{path.name} contains an empty/invalid triangle buffer")
         if not np.isfinite(vertices).all() or faces.min() < 0 or faces.max() >= len(vertices):
             raise ValueError(f"{path.name} contains invalid coordinates or face indices")
-        vertex_count += int(len(vertices))
-        triangle_count += int(len(faces))
+        vertex_count += len(vertices)
+        triangle_count += len(faces)
     return {
-        "bytes": len(data),
-        "mesh_count": mesh_count,
-        "node_count": len(document.get("nodes", [])),
-        "vertices": vertex_count,
-        "triangles": triangle_count,
-        "embedded_images": len(document.get("images", [])),
-        "reopened_by_trimesh": True,
-        "finite_geometry_validated": True,
+        "bytes": len(data), "mesh_count": len(document.get("meshes", [])),
+        "node_count": len(document.get("nodes", [])), "vertices": int(vertex_count),
+        "triangles": int(triangle_count), "embedded_images": len(document.get("images", [])),
+        "reopened_by_trimesh": True, "finite_geometry_validated": True,
     }
 
 
-def _copy_to_zip(archive: zipfile.ZipFile, source: Path | None, arcname: str, added: set[str]) -> bool:
-    if source is None or not source.is_file():
-        return False
-    normalized = str(PurePosixPath(arcname))
+def _copy_image_as_png(source: Path, destination: Path) -> dict:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with Image.open(source) as opened:
+        image = opened.convert("RGBA")
+        image.save(destination, format="PNG", optimize=True)
+        width, height = image.size
+    if not destination.is_file() or destination.stat().st_size == 0:
+        raise RuntimeError(f"PNG export failed for {source.name}")
+    with Image.open(destination) as check:
+        check.verify()
+    return {"path": str(destination), "width": width, "height": height, "bytes": destination.stat().st_size}
+
+
+def _image_refs(report: dict) -> list[str]:
+    candidates: list[str] = []
+    if report.get("clothing_image"):
+        candidates.append(report["clothing_image"])
+    for key in ("face_images", "image_files", "texture_outputs", "texture_candidates_not_assigned"):
+        values = report.get(key) or []
+        if isinstance(values, str):
+            values = [values]
+        candidates.extend(value for value in values if isinstance(value, str))
+    if report.get("model_file"):
+        candidates.append(report["model_file"])
+    for value in report.get("blender_outputs") or []:
+        if isinstance(value, str):
+            candidates.append(value)
+    for dependency in report.get("dependencies") or []:
+        if isinstance(dependency, dict):
+            candidates.extend(dependency[key] for key in ("file", "texture_file") if dependency.get(key))
+    conversion = report.get("model_conversion") or {}
+    for dependency in conversion.get("dependencies_used") or []:
+        if dependency.get("texture_file"):
+            candidates.append(dependency["texture_file"])
+    unique: list[str] = []
+    seen: set[str] = set()
+    for value in candidates:
+        if isinstance(value, str) and Path(value).suffix.lower() in IMAGE_EXTENSIONS and value not in seen:
+            seen.add(value)
+            unique.append(value)
+    # The normalized classic clothing texture is canonical; don't duplicate its source copy.
+    return [report["clothing_image"]] if report.get("clothing_image") else unique
+
+
+def _glb_refs(report: dict) -> list[str]:
+    values = []
+    for key in ("blender_outputs", "blender_ready_files"):
+        values.extend(
+            value for value in report.get(key) or []
+            if isinstance(value, str) and Path(value).suffix.lower() == ".glb"
+        )
+    dynamic = report.get("dynamic_head_export") or {}
+    values.extend(value for value in dynamic.get("glb_outputs", []) if isinstance(value, str))
+    return list(dict.fromkeys(values))
+
+
+def _copy_file(archive: zipfile.ZipFile, source: Path, archive_path: str, added: set[str]) -> bool:
+    normalized = str(PurePosixPath(archive_path))
     if normalized in added:
         return True
+    if not source.is_file():
+        return False
     archive.write(source, normalized)
     added.add(normalized)
     return True
@@ -98,196 +175,212 @@ def _copy_to_zip(archive: zipfile.ZipFile, source: Path | None, arcname: str, ad
 def package(root: Path, output: Path) -> dict:
     root = root.resolve()
     project_root = root.parent
-    asset_reports = sorted(root.glob("**/asset-*-report.json"))
-    bundle_reports = sorted(root.glob("**/bundle-*-report.json"))
-    report_candidates = asset_reports + bundle_reports
-    seen_report_ids = set()
-    exports = []
-    unavailable = []
-
-    for report_path in report_candidates:
-        try:
-            report = json.loads(report_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            continue
-        asset_id = str(report.get("asset_id") or report.get("bundle_id") or "")
-        if report_path.name.startswith("asset-") and asset_id:
-            seen_report_ids.add(asset_id)
-        dynamic = report.get("dynamic_head_export")
-        if not isinstance(dynamic, dict):
-            # A bare bundle report may belong to an unwrapped direct bundle download.
-            dynamic = None
-        if dynamic:
-            for head in dynamic.get("heads", []):
-                exports.append({
-                    "bundle_id": asset_id,
-                    "bundle_name": report.get("bundle_name") or (report.get("item_metadata") or {}).get("name"),
-                    "name": head.get("name") or report.get("bundle_name") or f"Dynamic Head {asset_id}",
-                    "source_asset_id": str(head.get("source_asset_id") or ""),
-                    "glb_ref": head.get("glb_file"),
-                    "texture_ref": head.get("texture_file"),
-                    "source_refs": head.get("source_files") or [],
-                    "mood_refs": [m.get("source_file") for m in dynamic.get("mood_assets", []) if m.get("source_file")],
-                    "rigged": False,
-                    "facs_preserved": bool(dynamic.get("facial_skinning_and_facs_preserved")),
-                    "kind": "dynamic-head",
-                    "report_dir": report_path.parent,
-                })
-            continue
-
-        # Also include other assets only when their downloader explicitly validated a GLB.
-        if report.get("asset_kind") in {"3d-model", "3d-accessory", "3d-model-partial", "3d-accessory-partial"}:
-            for value in report.get("blender_outputs", []):
-                if isinstance(value, str) and value.lower().endswith(".glb"):
-                    exports.append({
-                        "bundle_id": asset_id,
-                        "bundle_name": (report.get("item_metadata") or {}).get("name"),
-                        "name": (report.get("item_metadata") or {}).get("name") or f"Roblox Asset {asset_id}",
-                        "source_asset_id": asset_id,
-                        "glb_ref": value,
-                        "texture_ref": None,
-                        "source_refs": [],
-                        "mood_refs": [],
-                        "rigged": False,
-                        "facs_preserved": False,
-                        "kind": "static-model",
-                        "report_dir": report_path.parent,
-                    })
-
-    # Prefer wrapped asset reports; only use a bare bundle report if its ID was not wrapped.
-    unique_exports = {}
-    for item in exports:
-        key = (item["bundle_id"], item["source_asset_id"], item["glb_ref"])
-        unique_exports[key] = item
-    exports = list(unique_exports.values())
-
+    reports = sorted(root.rglob("asset-*-report.json")) + sorted(root.rglob("bundle-*-report.json"))
     summary_path = root / "batch-summary.json"
-    if summary_path.is_file():
-        try:
-            summary = json.loads(summary_path.read_text(encoding="utf-8"))
-            unavailable = [
-                row for row in summary.get("results", [])
-                if row.get("status") == "failed"
-            ]
-        except (OSError, json.JSONDecodeError):
-            summary = {}
-    else:
-        summary = {}
+    try:
+        batch_summary = json.loads(summary_path.read_text(encoding="utf-8")) if summary_path.is_file() else {}
+    except (OSError, json.JSONDecodeError):
+        batch_summary = {}
 
     output.parent.mkdir(parents=True, exist_ok=True)
-    included = []
+    included: list[dict] = []
+    issues: list[dict] = []
+    processed_ids: set[str] = set()
+
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
         added: set[str] = set()
-        for item in exports:
-            report_dir = item["report_dir"]
-            glb = resolve_report_path(item.get("glb_ref"), project_root, root, report_dir)
-            if glb is None:
-                continue
+        for report_path in reports:
             try:
-                glb_validation = validate_glb(glb)
-            except (OSError, ValueError, json.JSONDecodeError, struct.error):
+                report = json.loads(report_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                issues.append({"report": str(report_path), "error": "Invalid or unreadable JSON report"})
                 continue
 
-            name = safe_name(item.get("name"))
-            asset_tag = safe_name(item.get("bundle_id") or item.get("source_asset_id"))
-            glb_arc = f"Heads/{name}--{asset_tag}.glb"
-            if not _copy_to_zip(archive, glb, glb_arc, added):
+            asset_id = str(report.get("asset_id") or report.get("bundle_id") or "")
+            if not asset_id:
+                continue
+            if report_path.name.startswith("bundle-") and asset_id in processed_ids:
+                continue
+            if report_path.name.startswith("asset-"):
+                processed_ids.add(asset_id)
+
+            metadata = report.get("item_metadata") or {}
+            display_name = metadata.get("name") or report.get("bundle_name") or f"Roblox Asset {asset_id}"
+            category = category_for_report(report)
+            row = {
+                "id": asset_id, "name": display_name, "category": category,
+                "status": report.get("download_status", "unknown"), "files": [], "notes": [],
+            }
+            tag, name = safe_name(asset_id), safe_name(display_name)
+
+            # Keep the previously supported DynamicHead route intact.
+            dynamic = report.get("dynamic_head_export")
+            if isinstance(dynamic, dict) and dynamic.get("heads"):
+                row["category"] = "Heads"
+                row["kind"] = "dynamic-head"
+                row["facial_rigging_preserved"] = False
+                row["facs_preserved"] = bool(dynamic.get("facial_skinning_and_facs_preserved"))
+                for head_index, head in enumerate(dynamic.get("heads", []), start=1):
+                    head_name = safe_name(head.get("name") or display_name)
+                    head_tag = safe_name(head.get("source_asset_id") or asset_id)
+                    glb = resolve_report_path(head.get("glb_file"), project_root, root, report_path.parent)
+                    if glb is None:
+                        row["notes"].append(f"Missing DynamicHead GLB for {head_name}")
+                        continue
+                    try:
+                        validation = validate_glb(glb)
+                    except (OSError, ValueError, json.JSONDecodeError, struct.error) as exc:
+                        row["notes"].append(f"DynamicHead GLB validation failed: {type(exc).__name__}: {exc}")
+                        continue
+                    suffix = "" if head_index == 1 else f"-{head_index:02d}"
+                    head_arc = f"Heads/{head_name}--{head_tag}{suffix}.glb"
+                    if _copy_file(archive, glb, head_arc, added):
+                        row["files"].append({"type": "dynamic-head-glb", "path": head_arc, "validation": validation})
+                    texture = resolve_report_path(head.get("texture_file"), project_root, root, report_path.parent)
+                    if texture is not None:
+                        if validation["embedded_images"] < 1:
+                            row["notes"].append(f"{glb.name} has an external texture but no embedded GLB image.")
+                        texture_arc = f"Textures/{head_name}--{head_tag}{texture.suffix.lower()}"
+                        _copy_file(archive, texture, texture_arc, added)
+                    for source_ref in head.get("source_files") or []:
+                        source = resolve_report_path(source_ref, project_root, root, report_path.parent)
+                        if source is not None:
+                            _copy_file(archive, source, f"Roblox-Originals/{tag}/{source.name}", added)
+                for mood in dynamic.get("mood_assets") or []:
+                    source = resolve_report_path(mood.get("source_file"), project_root, root, report_path.parent)
+                    if source is not None:
+                        _copy_file(archive, source, f"Roblox-Originals/{tag}/Mood/{source.name}", added)
+                if row["files"]:
+                    included.append(row)
+                else:
+                    issues.append({"id": asset_id, "name": display_name, "category": "Heads", "status": row["status"],
+                                   "error": "; ".join(row["notes"]) or "No validated DynamicHead output.",
+                                   "error_category": report.get("error_category")})
                 continue
 
-            texture = resolve_report_path(item.get("texture_ref"), project_root, root, report_dir)
-            if texture and glb_validation["embedded_images"] < 1:
-                raise RuntimeError(f"{glb.name} has an external texture source but no embedded GLB image.")
-            texture_arc = None
-            if texture:
-                texture_arc = f"Textures/{name}--{asset_tag}{texture.suffix.lower()}"
-                _copy_to_zip(archive, texture, texture_arc, added)
+            # Faces and clothing are images. Never convert them into fake geometry.
+            if category in {"Clothing", "Faces"}:
+                image_refs = _image_refs(report)
+                for index, image_ref in enumerate(image_refs, start=1):
+                    source = resolve_report_path(image_ref, project_root, root, report_path.parent)
+                    if source is None:
+                        continue
+                    suffix = "" if len(image_refs) == 1 else f"-{index:02d}"
+                    folder = category
+                    temporary = root / f"{folder}-{name}-{tag}{suffix}.png"
+                    try:
+                        info = _copy_image_as_png(source, temporary)
+                        archive_name = f"{folder}/{name}--{tag}{suffix}.png"
+                        if _copy_file(archive, temporary, archive_name, added):
+                            row["files"].append({
+                                "type": "clothing-texture" if category == "Clothing" else "face-image",
+                                "path": archive_name, "width": info["width"],
+                                "height": info["height"], "bytes": info["bytes"],
+                            })
+                    except (OSError, ValueError) as exc:
+                        row["notes"].append(f"Image export failed: {type(exc).__name__}: {exc}")
+                if not row["files"]:
+                    row["notes"].append("No downloadable source image/texture was found; no placeholder was generated.")
 
-            original_sources = []
-            for source_ref in item.get("source_refs", []):
-                source = resolve_report_path(source_ref, project_root, root, report_dir)
-                if source:
-                    source_arc = f"Roblox-Originals/{asset_tag}/{source.name}"
-                    if _copy_to_zip(archive, source, source_arc, added):
-                        original_sources.append(source_arc)
-            for source_ref in item.get("mood_refs", []):
-                source = resolve_report_path(source_ref, project_root, root, report_dir)
-                if source:
-                    source_arc = f"Roblox-Originals/{asset_tag}/Mood/{source.name}"
-                    if _copy_to_zip(archive, source, source_arc, added):
-                        original_sources.append(source_arc)
+            # Hair and 3D models must contain real, validated GLB geometry.
+            if category in {"Hair", "Models"} or report.get("dynamic_head_export"):
+                for index, glb_ref in enumerate(_glb_refs(report), start=1):
+                    source = resolve_report_path(glb_ref, project_root, root, report_path.parent)
+                    if source is None:
+                        continue
+                    try:
+                        validation = validate_glb(source)
+                    except (OSError, ValueError, json.JSONDecodeError, struct.error) as exc:
+                        row["notes"].append(f"GLB validation failed: {type(exc).__name__}: {exc}")
+                        continue
+                    folder = "Hair" if category == "Hair" else ("Heads" if report.get("dynamic_head_export") else "Models")
+                    suffix = "" if index == 1 else f"-{index:02d}"
+                    archive_name = f"{folder}/{name}--{tag}{suffix}.glb"
+                    if _copy_file(archive, source, archive_name, added):
+                        row["files"].append({"type": "static-glb", "path": archive_name, "validation": validation})
+                        if validation["embedded_images"] == 0:
+                            row["notes"].append("The GLB has no embedded image; check whether Roblox supplied a texture.")
 
-            included.append({
-                "name": item["name"],
-                "bundle_id": item["bundle_id"],
-                "source_asset_id": item["source_asset_id"],
-                "kind": item["kind"],
-                "glb": glb_arc,
-                "texture": texture_arc,
-                "glb_validation": glb_validation,
-                "facial_rigging_preserved": item["rigged"],
-                "facs_preserved": item["facs_preserved"],
-                "original_sources": original_sources,
-            })
+            if row["files"]:
+                included.append(row)
+            else:
+                issues.append({
+                    "id": asset_id, "name": display_name, "category": category,
+                    "status": row["status"],
+                    "error": "; ".join(row["notes"]) or report.get("error") or "No Blender-ready output was produced.",
+                    "error_category": report.get("error_category"),
+                })
+
+        for result in batch_summary.get("results", []):
+            if result.get("status") != "success":
+                asset_id = str(result.get("asset_id") or result.get("input") or "")
+                if not any(str(item.get("id")) == asset_id for item in issues):
+                    issues.append({
+                        "id": asset_id, "name": result.get("item_name") or "",
+                        "category": "Unclassified", "status": result.get("status"),
+                        "error": result.get("error") or result.get("error_category") or "Item was not fully downloaded.",
+                        "error_category": result.get("error_category"),
+                    })
 
         manifest = {
-            "package": "Roblox Assets for Blender",
+            "package": "Roblox mixed assets for Blender",
             "asset_count": len(included),
-            "assets": included,
+            "file_count": sum(len(item["files"]) for item in included),
+            "category_counts": {
+                category: sum(item["category"] == category for item in included)
+                for category in ("Hair", "Clothing", "Faces", "Models")
+            },
+            "assets": included, "issues": issues,
             "failed_input_ids": [
-                {"asset_id": row.get("asset_id"), "error_category": row.get("error_category"), "error": row.get("error")}
-                for row in unavailable
+                {"asset_id": item.get("id"), "error_category": item.get("error_category"), "error": item.get("error")}
+                for item in issues
             ],
             "batch_counts": {
-                "requested": summary.get("requested_unique_ids"),
-                "success": summary.get("successful"),
-                "partial": summary.get("partial"),
-                "failed": summary.get("failed"),
+                "requested": batch_summary.get("requested_unique_ids"),
+                "success": batch_summary.get("successful"),
+                "partial": batch_summary.get("partial"),
+                "failed": batch_summary.get("failed"),
             },
             "notes": [
-                "Los archivos de Heads/ son geometría estática GLB con sus texturas cuando están disponibles.",
-                "Los bundles DynamicHead de este paquete son cabezas, no avatares con cuerpo.",
-                "La conversión GLB actual no conserva huesos faciales, pesos de skinning ni poses FACS.",
-                "Los originales Roblox descargados se incluyen en Roblox-Originals/ para conservar los datos fuente; no son archivos GLB para importar directamente en Blender.",
+                "Hair GLBs contain static geometry; rigging and animation are not assumed to be preserved.",
+                "Clothing PNGs are 2D Roblox textures/templates; apply them to a compatible avatar UV layout.",
+                "Face PNGs are 2D face/decal images, not full 3D heads or complete avatars.",
+                "No missing model, image or texture is replaced with invented content.",
             ],
         }
         archive.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
-        readme = """ROBLOX ASSETS — BLENDER READY
+        archive.writestr("LEEME.txt", """ROBLOX ASSETS — PAQUETE MIXTO PARA BLENDER
 
-EMPIEZA AQUI:
-1. Abre Blender.
-2. Usa File > Import > glTF 2.0 (.glb).
-3. Entra a la carpeta Heads/ y elige la cabeza que quieras.
-4. Las texturas PNG están también en Textures/; el GLB ya lleva la textura incrustada cuando se pudo validar.
+CONTENIDO
+- Hair/: pelos como modelos 3D GLB. Importa con File > Import > glTF 2.0.
+- Clothing/: camisas/ropa como texturas PNG. No son modelos 3D; aplícalas al cuerpo/avatar con UV compatible.
+- Faces/: caras como imágenes PNG. No son cabezas 3D ni personajes completos.
+- Models/ y Heads/: otros modelos estáticos GLB que se hayan validado.
+- manifest.json: recursos exportados y errores por ID.
 
-IMPORTANTE:
-- Estos nueve recursos son cabezas dinámicas de Roblox, no cuerpos completos.
-- El GLB que se entrega contiene la geometría en pose estática y textura.
-- La animación facial original (huesos, skinning y poses FACS) todavía no se convierte a animaciones/shape keys de Blender.
-- Los archivos originales de Roblox se guardan en Roblox-Originals/ como respaldo; no los importes como si fueran GLB.
-- Los IDs que Roblox reportó como no encontrados permanecen listados en manifest.json; no se inventó ningún modelo para ellos.
-"""
-        archive.writestr("LEEME.txt", readme, compress_type=zipfile.ZIP_DEFLATED)
+No se inventan modelos ni texturas cuando Roblox no entrega el archivo.
+La conversión de mallas a GLB es estática; no garantiza preservar rig ni animaciones.
+""")
 
     if not included:
-        raise RuntimeError(
-            "No se encontraron GLB válidos para empaquetar. Revisa los informes por ID; "
-            "no se creó un paquete vacío."
-        )
+        raise RuntimeError("No se encontraron GLB válidos ni imágenes descargables para empaquetar. Revisa los informes por ID.")
     return {
-        "output": str(output),
-        "asset_count": len(included),
-        "assets": included,
-        "unavailable_ids": [row.get("asset_id") for row in unavailable],
+        "output": str(output), "asset_count": len(included),
+        "file_count": sum(len(item["files"]) for item in included),
+        "category_counts": {
+            category: sum(item["category"] == category for item in included)
+            for category in ("Hair", "Clothing", "Faces", "Models")
+        },
+        "issues": issues,
     }
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Package validated Roblox GLBs into one easy-to-import Blender ZIP.")
+    parser = argparse.ArgumentParser(description="Package mixed Roblox hair, clothing and face assets for Blender.")
     parser.add_argument("--root", type=Path, default=Path("downloads"))
     parser.add_argument("--output", type=Path, default=Path("downloads/ROBLOX-ASSETS-BLENDER-READY.zip"))
     args = parser.parse_args()
-    result = package(args.root, args.output)
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    print(json.dumps(package(args.root, args.output), ensure_ascii=False, indent=2))
     return 0
 
 
