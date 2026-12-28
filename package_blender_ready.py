@@ -261,9 +261,16 @@ def package(root: Path, output: Path) -> dict:
             # Faces and clothing are images. Never convert them into fake geometry.
             if category in {"Clothing", "Faces"}:
                 face_thumbnail = root / "face-thumbnails" / f"{asset_id}.png"
-                image_refs = [str(face_thumbnail)] if category == "Faces" and face_thumbnail.is_file() else _image_refs(report)
-                if category == "Faces" and face_thumbnail.is_file():
-                    row["status"] = "thumbnail-success"
+                if category == "Faces":
+                    image_refs = [str(face_thumbnail)] if face_thumbnail.is_file() else (
+                        report.get("face_images") or report.get("face_image") or []
+                    )
+                    if isinstance(image_refs, str):
+                        image_refs = [image_refs]
+                    if face_thumbnail.is_file():
+                        row["status"] = "thumbnail-success"
+                else:
+                    image_refs = _image_refs(report)
                 for index, image_ref in enumerate(image_refs, start=1):
                     source = resolve_report_path(image_ref, project_root, root, report_path.parent)
                     if source is None:
