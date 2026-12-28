@@ -33,6 +33,23 @@ CATALOG_ASSET_TYPE_NAMES = {
     71: "RightShoeAccessory", 72: "DressSkirtAccessory",
 }
 
+
+def infer_asset_kind_from_metadata(metadata: dict) -> str:
+    """Route 2D catalog apparel and face decals before attempting 3D conversion."""
+    raw_type = metadata.get("asset_type_name") or metadata.get("asset_type") or ""
+    normalized = re.sub(r"[^a-z0-9]", "", str(raw_type).lower())
+    name = str(metadata.get("name") or "").lower()
+    if normalized in {"2", "tshirt"}:
+        return "classic-tshirt"
+    if normalized in {"11", "shirt"}:
+        return "classic-shirt"
+    if normalized in {"12", "pants"}:
+        return "classic-pants"
+    if normalized in {"18", "face"} or "face" in name:
+        return "face-decal"
+    return "auto"
+
+
 class AssetDownloadError(RuntimeError):
     def __init__(self, message: str, category: str = "download_error"):
         super().__init__(message)
@@ -452,6 +469,11 @@ def main() -> int:
         item_metadata = classify_asset_id(args.asset_id, key)
         report["item_metadata"] = item_metadata
         report["request_type"] = item_metadata.get("kind", "unknown")
+        if args.asset_kind == "auto":
+            inferred_kind = infer_asset_kind_from_metadata(item_metadata)
+            if inferred_kind != "auto":
+                args.asset_kind = inferred_kind
+                report["asset_kind_inferred_from_catalog"] = inferred_kind
     except Exception as exc:
         # Metadata lookup is diagnostic only. Do not block a valid asset download
         # merely because one of Roblox's catalog endpoints is temporarily down.
@@ -630,7 +652,33 @@ def main() -> int:
     # Classic clothing is a 2D image asset, not a 3D mesh. Preserve every
     # downloaded source file and expose the referenced image under a clear name.
     image_files = [p for p in downloaded_files if p.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")]
-    if args.asset_kind in ("classic-shirt", "classic-tshirt", "classic-pants"):
+    if args.asset_kind == "face-decal":
+        face_images = []
+        for index, source_image in enumerate(image_files, start=1):
+            target_image = out_dir / f"face-decal-{args.asset_id}-{index:02d}.png"
+            try:
+                with Image.open(source_image) as opened:
+                    opened.convert("RGBA").save(target_image, format="PNG")
+                face_images.append(str(target_image))
+            except (OSError, ValueError) as exc:
+                print(f"Could not normalize face image {source_image.name}: {exc}", file=sys.stderr)
+        if face_images:
+            report.update({
+                "asset_kind": "face-decal",
+                "face_images": face_images,
+                "image_files": face_images,
+                "blender_compatible_texture": True,
+                "note": "Face asset exported as PNG texture. It is a 2D face image, not a 3D head or complete avatar.",
+            })
+            print(f"Face texture(s) ready: {face_images}")
+        else:
+            report.update({
+                "asset_kind": "face-decal-missing-image",
+                "error_category": "face_texture_unavailable",
+                "error": "Roblox did not provide a downloadable face image or referenced texture.",
+                "note": "The original payload is preserved; no placeholder face or 3D head was generated.",
+            })
+    elif args.asset_kind in ("classic-shirt", "classic-tshirt", "classic-pants"):
         if not image_files:
             print("Classic clothing was requested, but Roblox delivered no PNG/JPG image in the asset or its references.", file=sys.stderr)
             report["error"] = "No clothing image found in downloaded asset payloads."
