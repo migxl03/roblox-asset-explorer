@@ -1,9 +1,10 @@
-name: Requested Roblox batch
+name: Requested Roblox face textures
 on:
   push:
     branches: [main]
     paths:
       - ".github/workflows/requested-roblox-batch.yml"
+      - "package_face_textures.py"
   workflow_dispatch:
 permissions:
   contents: read
@@ -18,11 +19,11 @@ jobs:
           python-version: "3.12"
       - name: Install dependencies
         run: python -m pip install -r requirements.txt
-      - name: Download six regular IDs in one batch
+      - name: Download six face bundles
         env:
           ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
         run: python download_batch.py --ids "684795,2456,933604,1599216,896495,226542987026005" --asset-kind auto
-      - name: Download Scared and Wink as DynamicHead bundles
+      - name: Download the remaining two face bundles
         env:
           ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
         run: |
@@ -44,12 +45,11 @@ jobs:
               if not report_path.is_file():
                   raise SystemExit(f"Bundle {bundle_id} did not produce its report.")
               report = json.loads(report_path.read_text(encoding="utf-8"))
-              summary = report.get("download_summary") or {}
               exported = (report.get("dynamic_head_export") or {}).get("head_count", 0)
               if report.get("conversion_status") != "complete" or not exported:
                   raise SystemExit(
-                      f"Bundle {bundle_id} was not fully exported: "
-                      + json.dumps({"conversion_status": report.get("conversion_status"), "summary": summary}, ensure_ascii=False)
+                      f"Bundle {bundle_id} was not fully downloaded: "
+                      + json.dumps({"conversion_status": report.get("conversion_status"), "head_count": exported}, ensure_ascii=False)
                   )
               prefix = f"downloads/{bundle_id}/"
               def rebase(value):
@@ -72,7 +72,7 @@ jobs:
                   "status": "success",
                   "return_code": 0,
                   "request_type": "bundle",
-                  "item_name": report.get("bundle_name") or ("Scared" if bundle_id == "204804338570864" else "Wink"),
+                  "item_name": report.get("bundle_name") or bundle_id,
                   "conversion_status": "complete",
                   "files": sorted(str(path.relative_to(folder)) for path in folder.rglob("*") if path.is_file()),
               })
@@ -83,24 +83,24 @@ jobs:
           batch["failed"] = sum(row.get("status") == "failed" for row in rows)
           batch["invalid"] = sum(row.get("status") == "invalid" for row in rows)
           if batch["requested_unique_ids"] != 8 or batch["successful"] != 8 or batch["failed"] or batch["partial"] or batch["invalid"]:
-              raise SystemExit("Expected eight successful IDs: " + json.dumps({key: batch.get(key) for key in ("requested_unique_ids", "successful", "partial", "failed", "invalid")}))
+              raise SystemExit("Expected eight successful face bundles: " + json.dumps({key: batch.get(key) for key in ("requested_unique_ids", "successful", "partial", "failed", "invalid")}))
           summary_path.write_text(json.dumps(batch, ensure_ascii=False, indent=2), encoding="utf-8")
-          print("All eight requested heads were downloaded and added to the batch.")
+          print("All eight face bundle downloads were validated.")
           PY
-      - name: Package Blender-ready outputs
+      - name: Extract facial textures as PNG only
         if: always()
         run: |
           if [ -d downloads ]; then
-            python package_blender_ready.py --root downloads --output downloads/ROBLOX-ASSETS-BLENDER-READY.zip
+            python package_face_textures.py --root downloads --output downloads/ROBLOX-FACES-PNG.zip --expected-ids "684795,2456,933604,595700,204804338570864,1599216,896495,226542987026005"
           else
             echo "No downloads directory was created."
             exit 1
           fi
-      - name: Upload ZIP
-        if: always() && hashFiles('downloads/ROBLOX-ASSETS-BLENDER-READY.zip') != ''
+      - name: Upload PNG-only face package
+        if: always() && hashFiles('downloads/ROBLOX-FACES-PNG.zip') != ''
         uses: actions/upload-artifact@v4
         with:
-          name: ROBLOX-ASSETS-BLENDER-READY-${{ github.run_number }}
-          path: downloads/ROBLOX-ASSETS-BLENDER-READY.zip
+          name: ROBLOX-FACES-PNG-${{ github.run_number }}
+          path: downloads/ROBLOX-FACES-PNG.zip
           if-no-files-found: error
           retention-days: 14
