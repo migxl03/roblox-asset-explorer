@@ -1,0 +1,41 @@
+name: Requested Roblox batch
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/requested-roblox-batch.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Run all requested IDs in one batch
+        env:
+          ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
+        run: python download_batch.py --ids "684795,2456,933604,595700,204804338570864,1599216,896495,226542987026005" --asset-kind auto
+      - name: Package Blender-ready outputs
+        if: always()
+        run: |
+          if [ -d downloads ]; then
+            python package_blender_ready.py --root downloads --output downloads/ROBLOX-ASSETS-BLENDER-READY.zip
+          else
+            echo "No downloads directory was created."
+            exit 1
+          fi
+      - name: Upload ZIP
+        if: always() && hashFiles('downloads/ROBLOX-ASSETS-BLENDER-READY.zip') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: ROBLOX-ASSETS-BLENDER-READY-${{ github.run_number }}
+          path: downloads/ROBLOX-ASSETS-BLENDER-READY.zip
+          if-no-files-found: error
+          retention-days: 14
