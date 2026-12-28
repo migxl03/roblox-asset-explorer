@@ -83,7 +83,7 @@ class MixedAssetPackageTests(unittest.TestCase):
             output = root / "ROBLOX-ASSETS-BLENDER-READY.zip"
             result = package(root, output)
             self.assertEqual(result["asset_count"], 3)
-            self.assertEqual(result["category_counts"], {"Hair": 1, "Clothing": 1, "Faces": 1})
+            self.assertEqual(result["category_counts"], {"Hair": 1, "Clothing": 1, "Faces": 1, "Models": 0})
 
             with zipfile.ZipFile(output) as archive:
                 names = set(archive.namelist())
