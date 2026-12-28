@@ -94,5 +94,64 @@ class MixedAssetPackageTests(unittest.TestCase):
                 self.assertEqual(manifest["category_counts"], {"Hair": 1, "Clothing": 1, "Faces": 1, "Models": 0})
 
 
+    def test_face_bundle_preview_is_png_and_never_exports_its_dynamic_head(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "downloads"
+            face_dir = root / "948"
+            thumbnail_dir = root / "face-thumbnails"
+            face_dir.mkdir(parents=True)
+            thumbnail_dir.mkdir(parents=True)
+            thumbnail = thumbnail_dir / "948.png"
+            Image.new("RGBA", (420, 420), (160, 160, 160, 255)).save(thumbnail)
+            head_glb = face_dir / "head.glb"
+            trimesh.creation.icosphere(subdivisions=1).export(head_glb)
+            (face_dir / "asset-948-report.json").write_text(json.dumps({
+                "asset_id": "948",
+                "download_status": "partial",
+                "item_metadata": {"name": "Woman Face"},
+                "dynamic_head_export": {
+                    "heads": [{
+                        "name": "Woman Face Head",
+                        "source_asset_id": "10725626210",
+                        "glb_file": f"downloads/948/{head_glb.name}",
+                    }]
+                },
+            }), encoding="utf-8")
+            (thumbnail_dir / "manifest.json").write_text(json.dumps({
+                "requested": 1,
+                "downloaded": 1,
+                "failed": 0,
+                "results": [{"asset_id": "948", "status": "success", "path": str(thumbnail)}],
+            }), encoding="utf-8")
+
+            output = root / "package.zip"
+            result = package(root, output)
+            self.assertEqual(result["category_counts"]["Faces"], 1)
+            with zipfile.ZipFile(output) as archive:
+                names = set(archive.namelist())
+                self.assertIn("Faces/Face--948.png", names)
+                self.assertFalse(any(name.startswith("Heads/") and name.endswith(".glb") for name in names))
+                manifest = json.loads(archive.read("manifest.json"))
+                face = next(item for item in manifest["assets"] if item["id"] == "948")
+                self.assertEqual(face["files"][0]["type"], "face-thumbnail")
+
+    def test_thumbnail_without_asset_delivery_report_is_added_to_package(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "downloads"
+            thumbnail_dir = root / "face-thumbnails"
+            thumbnail_dir.mkdir(parents=True)
+            thumbnail = thumbnail_dir / "299652.png"
+            Image.new("RGBA", (420, 420), (120, 120, 120, 255)).save(thumbnail)
+            (thumbnail_dir / "manifest.json").write_text(json.dumps({
+                "requested": 1,
+                "downloaded": 1,
+                "failed": 0,
+                "results": [{"asset_id": "299652", "status": "success", "path": str(thumbnail)}],
+            }), encoding="utf-8")
+            result = package(root, root / "package.zip")
+            self.assertEqual(result["category_counts"]["Faces"], 1)
+            with zipfile.ZipFile(root / "package.zip") as archive:
+                self.assertIn("Faces/Face--299652.png", archive.namelist())
+
 if __name__ == "__main__":
     unittest.main()
