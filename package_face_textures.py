@@ -188,5 +188,5 @@ def main() -> int:
     return 0 if result["completed_ids"] == len(ids) and not result["missing"] else 1
 
 
-if __create__ == "__main__":
+if __name__ == "__main__":
     raise SystemExit(main())
