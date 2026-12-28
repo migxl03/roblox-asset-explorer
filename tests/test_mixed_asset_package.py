@@ -91,7 +91,7 @@ class MixedAssetPackageTests(unittest.TestCase):
                 self.assertTrue(any(name.startswith("Clothing/") and name.endswith(".png") for name in names))
                 self.assertTrue(any(name.startswith("Faces/") and name.endswith(".png") for name in names))
                 manifest = json.loads(archive.read("manifest.json"))
-                self.assertEqual(manifest["category_counts"], {"Hair": 1, "Clothing": 1, "Faces": 1})
+                self.assertEqual(manifest["category_counts"], {"Hair": 1, "Clothing": 1, "Faces": 1, "Models": 0})
 
 
 if __name__ == "__main__":
