@@ -142,4 +142,42 @@ python -m pip install requests
 python avatar_price_check.py Builderman --threshold 100
 ```
 
-The result is `PASS`, `FAIL`, or `INDETERMINATE`. Off-sale items and items with no available current price are **not** treated as free; they are reported as unknown. If the known subtotal already exceeds the threshold, the result is still a definite pass even when other items are unknown. This is a current catalog-value estimate, not a record of what the user originally paid, and it does not yet connect to TikTok chat or render an on-stream overlay.
+The result is `PASS`, `FAIL`, or `INDETERMINATE`. Off-sale items and items with no available current price are **not** treated as free; they are reported as unknown. If the known subtotal already exceeds the threshold, the result is still a definite pass even when other items are unknown. This is a current catalog-value estimate, not a record of what the user originally paid.
+
+
+## TikTok LIVE avatar checker and overlay
+
+The live bridge reads comments from a public TikTok LIVE and sends Roblox usernames to the same avatar price checker. It includes a mobile-friendly control page and a transparent browser overlay for OBS or TikTok LIVE Studio.
+
+### Install and run on Windows
+
+\`\`\`powershell
+py -m venv .venv
+.venv\\Scripts\\activate
+python -m pip install -r requirements-live.txt
+python -m uvicorn live_avatar_checker.server:app --host 127.0.0.1 --port 8765
+\`\`\`
+
+Open http://127.0.0.1:8765, enter the creator's TikTok username, and press **Conectar con TikTok LIVE**. Keep the local server running during the stream.
+
+### How viewers enter
+
+Viewers can send just their Roblox username, for example \`Builderman\`, or use \`!avatar Builderman\`. The message must contain the Roblox username, not a display name with spaces. The reader ignores multi-word messages and emotes.
+
+The bridge processes one avatar at a time, keeps a short queue, suppresses the same Roblox username for 25 seconds, and exposes the latest results at \`/api/state\`. Use **Abrir overlay transparente** or add this browser source to OBS / TikTok LIVE Studio:
+
+\`\`\`text
+http://127.0.0.1:8765/overlay
+\`\`\`
+
+The overlay displays the Roblox avatar thumbnail, checked username, known Robux value, and one of four results:
+- \`PASS\`: the confirmed current-price subtotal is strictly greater than the threshold.
+- \`FAIL\`: every equipped asset has a known current price and the total does not exceed the threshold.
+- \`INDETERMINATE\`: one or more equipped assets have no current price and the known subtotal does not already exceed the threshold.
+- \`ERROR\`: the Roblox lookup failed.
+
+### Important limitations
+
+TikTok does not provide a public official API for reading LIVE comments. This bridge uses the third-party \`TikTokLive\` package (pinned to 7.0.1), which reads TikTok's Webcast stream through an unofficial reverse-engineered connection. TikTok can change that protocol without notice, and the package uses a modified AGPL license; review its license before redistributing or hosting a modified version. Basic reading does not require TikTok credentials, but it is not an uptime-guaranteed production API.
+
+The control page is responsive and can be opened on a phone. The transparent overlay is a browser source intended for OBS / TikTok LIVE Studio; the normal TikTok mobile app does not provide a browser-source slot. The local server binds to \`127.0.0.1\` by default and should not be exposed to the public internet without adding authentication.
