@@ -135,6 +135,13 @@ class LiveAvatarService:
             raise ValueError("El nombre de Roblox debe tener al menos 3 caracteres.")
         now = time.monotonic()
         key = username.casefold()
+        if len(self._last_seen) > 500:
+            cutoff = now - 25
+            self._last_seen = {
+                seen_key: seen_at
+                for seen_key, seen_at in self._last_seen.items()
+                if seen_at >= cutoff
+            }
         previous = self._last_seen.get(key)
         if previous is not None and now - previous < 25:
             self._add_activity(tiktok_user, comment or username, "duplicate", username)
