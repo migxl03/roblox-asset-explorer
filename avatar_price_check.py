@@ -192,7 +192,7 @@ def _current_price(detail: dict[str, Any]) -> tuple[int | None, str]:
 
     # Off-sale/no-reseller items do not have a current buy price. Some API
     # responses still include price=0 for these, which must not be read as free.
-    if price_status in {"offsale", "no resellers"}:
+    if price_status in {"offsale", "noresellers", "no resellers"}:
         return None, price_status
 
     price = detail.get("price")
