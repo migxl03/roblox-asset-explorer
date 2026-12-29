@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Roblox LIVE Avatar Checker</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1020;--panel:#151d31;--line:#293650;--muted:#9ba8c0;--text:#f3f6ff;--accent:#a78bfa;--green:#34d399;--red:#fb7185;--amber:#fbbf24}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at top right,#222047 0,#0b1020 48%);font:15px/1.45 system-ui,-apple-system,Segoe UI,sans-serif;color:var(--text)}
+main{max-width:1040px;margin:0 auto;padding:28px 18px 52px}.top{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-bottom:22px}
+h1{font-size:clamp(23px,4vw,34px);margin:0;letter-spacing:-.04em}.sub{color:var(--muted);margin:6px 0 0}
+.pill{padding:7px 11px;border:1px solid var(--line);border-radius:999px;color:var(--muted);font-size:13px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.panel{background:linear-gradient(160deg,rgba(28,39,63,.96),rgba(17,25,43,.96));border:1px solid var(--line);border-radius:18px;padding:20px;box-shadow:0 16px 45px #0003}
+.panel h2{font-size:17px;margin:0 0 14px}.wide{grid-column:1/-1}
+label{display:block;color:var(--muted);font-size:13px;margin:12px 0 6px}
+input{width:100%;padding:12px 13px;background:#0c1425;border:1px solid #34415b;color:var(--text);border-radius:10px;font:inherit;outline:none}
+input:focus{border-color:var(--accent)}
+button,.link{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:0;border-radius:10px;padding:11px 15px;background:var(--accent);color:#141126;font:inherit;font-weight:700;cursor:pointer;text-decoration:none}
+button.secondary,.link.secondary{background:#27334d;color:var(--text);border:1px solid #3a4966}
+button.danger{background:#4a2437;color:#fecdd3;border:1px solid #7f3048}
+.actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:14px}.hint{font-size:12px;color:var(--muted);margin:9px 0 0}
+#status{margin:14px 0 0;color:var(--muted);font-size:13px}.statusdot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#78849d;margin-right:7px}
+.cards{display:grid;gap:10px}.result{display:flex;gap:13px;align-items:center;padding:12px;background:#0d1526;border:1px solid var(--line);border-radius:13px}
+.result img{width:64px;height:64px;object-fit:cover;border-radius:12px;background:#27334d}.info{min-width:0;flex:1}.name{font-weight:750}.meta{color:var(--muted);font-size:12px}.value{font-weight:800;font-size:18px}.tag{font-size:11px;font-weight:800;padding:5px 8px;border-radius:99px}
+.pass{color:var(--green);background:#0f3c35}.fail{color:var(--red);background:#481d31}.indeterminate{color:var(--amber);background:#493a17}.error{color:#fda4af;background:#481d31}
+.activity{display:grid;gap:7px}.activity-row{display:flex;justify-content:space-between;gap:8px;padding:9px 0;border-bottom:1px solid #26314a;font-size:13px}.activity-row:last-child{border:0}.muted{color:var(--muted)}.empty{color:var(--muted);padding:12px 0}
+@media(max-width:760px){main{padding:18px 12px 36px}.grid{grid-template-columns:1fr}.wide{grid-column:auto}.panel{padding:16px}}
+</style>
+</head>
+<body>
+<main>
+  <header class="top">
+    <div><h1>ROBLOX LIVE CHECK</h1><p class="sub">Los espectadores escriben su usuario de Roblox; el sistema revisa el avatar y suma sus precios actuales.</p></div>
+    <span class="pill">Umbral inicial: más de 100 R$</span>
+  </header>
+  <section class="grid">
+    <article class="panel">
+      <h2>1. Conectar el LIVE</h2>
+      <form id="connectForm">
+        <label for="handle">Usuario del creador en TikTok</label>
+        <input id="handle" placeholder="@tuusuario" autocomplete="off" required>
+        <label for="threshold">Umbral de Robux (debe superarlo)</label>
+        <input id="threshold" type="number" min="0" max="1000000" value="100" required>
+        <div class="actions"><button type="submit">Conectar con TikTok LIVE</button><button type="button" class="danger" id="disconnect">Desconectar</button></div>
+      </form>
+      <p id="status"><span class="statusdot"></span>Desconectado</p>
+      <p class="hint">Lee comentarios del LIVE público indicado. No necesita tu contraseña ni cookies de TikTok.</p>
+    </article>
+    <article class="panel">
+      <h2>2. Probar sin iniciar un LIVE</h2>
+      <form id="testForm">
+        <label for="testUsername">Usuario de Roblox para probar el cálculo</label>
+        <input id="testUsername" placeholder="Ej. Builderman" autocomplete="off" required>
+        <div class="actions"><button type="submit">Comprobar avatar</button></div>
+      </form>
+      <p class="hint">Esta prueba consulta Roblox directamente; no envía nada al chat.</p>
+      <div class="actions"><a class="link secondary" href="/overlay" target="_blank" rel="noopener">Abrir overlay transparente ↗</a></div>
+    </article>
+    <article class="panel wide">
+      <h2>Resultados recientes</h2>
+      <div id="results" class="cards"><div class="empty">Todavía no hay usuarios comprobados.</div></div>
+    </article>
+    <article class="panel wide">
+      <h2>Actividad del chat</h2>
+      <div id="activity" class="activity"><div class="empty">Esperando nombres de Roblox…</div></div>
+      <p id="queue" class="hint">En cola: 0 · Comprobados: 0</p>
+    </article>
+    <article class="panel wide">
+      <h2>Cómo lo usan los espectadores</h2>
+      <p class="muted">Pueden escribir solamente su usuario de Roblox, por ejemplo <b>Builderman</b>, o usar <b>!avatar Builderman</b>. Debe ser el nombre de usuario, no el nombre visible con espacios.</p>
+      <p class="muted">El overlay es una página web transparente para una fuente de navegador en OBS o TikTok LIVE Studio. Esta página de control también se adapta a pantallas de celular.</p>
+    </article>
+  </section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+function cls(result){return ({PASS:"pass",FAIL:"fail",INDETERMINATE:"indeterminate",ERROR:"error"})[result]||"indeterminate"}
+function label(result){return ({PASS:"SUPERA EL LÍMITE",FAIL:"NO SUPERA",INDETERMINATE:"NO VERIFICABLE",ERROR:"ERROR"})[result]||result}
+function escapeHtml(value){return String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+async function post(url,data){const response=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data||{})});const body=await response.json();if(!response.ok)throw new Error(body.detail||"Error de conexión");return body}
+$("connectForm").addEventListener("submit",async e=>{e.preventDefault();$("status").textContent="Conectando…";try{await post("/api/connect",{unique_id:$("handle").value,threshold:Number($("threshold").value)});refresh()}catch(err){$("status").textContent=err.message}});
+$("disconnect").addEventListener("click",async()=>{try{await post("/api/disconnect",{});refresh()}catch(err){$("status").textContent=err.message}});
+$("testForm").addEventListener("submit",async e=>{e.preventDefault();try{await post("/api/check",{username:$("testUsername").value});refresh()}catch(err){$("status").textContent=err.message}});
+function renderResult(r){const total=r.valuation_complete?String(r.known_total_robux??0)+" R$":"≥ "+String(r.known_total_robux??0)+" R$";const detail=r.result==="ERROR"?r.error:(r.unknown_price_count?String(r.unknown_price_count)+" artículo(s) sin precio actual":String(r.equipped_asset_count)+" artículos revisados");const image=r.avatar_thumbnail_url?'<img src="'+escapeHtml(r.avatar_thumbnail_url)+'" alt="">':'<div></div>';return '<div class="result">'+image+'<div class="info"><div class="name">'+escapeHtml(r.username||"Usuario")+'</div><div class="meta">'+escapeHtml(r.tiktok_user||"")+' · '+escapeHtml(detail||"")+'</div><div class="value">'+escapeHtml(total)+'</div></div><span class="tag '+cls(r.result)+'">'+label(r.result)+'</span></div>'}
+async function refresh(){try{const s=await fetch("/api/state",{cache:"no-store"}).then(r=>r.json());const names={connected:"Conectado",connecting:"Conectando…",disconnected:"Desconectado",error:"Error"};$("status").innerHTML='<span class="statusdot"></span>'+(names[s.connection_status]||s.connection_status)+(s.tiktok_handle?' · @'+escapeHtml(s.tiktok_handle):'')+(s.last_error?' · '+escapeHtml(s.last_error):'');$("results").innerHTML=s.results.length?s.results.slice().map(renderResult).join(""):'<div class="empty">Todavía no hay usuarios comprobados.</div>';$("activity").innerHTML=s.activity.length?s.activity.slice(0,12).map(a=>'<div class="activity-row"><span><b>'+escapeHtml(a.tiktok_user)+'</b> · '+escapeHtml(a.comment)+'<br><span class="muted">'+escapeHtml(a.roblox_username||"")+'</span></span><span class="muted">'+escapeHtml(a.status)+'</span></div>').join(""):'<div class="empty">Esperando nombres de Roblox…</div>';$("queue").textContent='En cola: '+s.queue_size+' · Comprobados: '+s.processed_count+(s.checking_username?' · Revisando: '+s.checking_username:'')}catch(err){$("status").textContent="No se pudo leer el estado del servidor."}}
+refresh();setInterval(refresh,1200);
+</script>
+</body>
+</html>

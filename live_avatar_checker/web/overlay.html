@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Roblox LIVE Overlay</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;background:transparent;overflow:hidden;font-family:Inter,system-ui,Arial,sans-serif;color:#fff}
+#wrap{position:absolute;left:24px;bottom:24px;width:min(560px,calc(100vw - 48px))}
+.card{display:flex;gap:18px;align-items:center;padding:16px 18px;border-radius:22px;background:linear-gradient(115deg,rgba(11,16,32,.96),rgba(29,37,63,.94));border:1px solid rgba(255,255,255,.15);box-shadow:0 16px 45px #0008;backdrop-filter:blur(12px);opacity:0;transform:translateY(18px);transition:opacity .25s,transform .25s}
+.card.visible{opacity:1;transform:translateY(0)}img{width:96px;height:96px;object-fit:cover;border-radius:16px;background:#29334b;flex-shrink:0}
+.content{min-width:0;flex:1}.eyebrow{font-size:11px;letter-spacing:.14em;font-weight:800;color:#bdc8e0}.username{font-weight:900;font-size:25px;line-height:1.15;margin:5px 0;overflow-wrap:anywhere}.total{font-size:29px;font-weight:950;letter-spacing:-.04em}.desc{font-size:12px;color:#c0cbe0;margin-top:3px}.tag{display:inline-block;font-size:10px;font-weight:900;letter-spacing:.06em;padding:6px 9px;border-radius:99px;margin-top:7px}
+.pass .tag{background:#0c5b49;color:#a7f3d0}.fail .tag{background:#69223c;color:#fecdd3}.indeterminate .tag{background:#604a18;color:#fde68a}.error .tag{background:#69223c;color:#fecdd3}
+.pass{border-color:#34d39988}.fail{border-color:#fb718588}.indeterminate{border-color:#fbbf2488}
+@media(max-width:480px){#wrap{left:12px;bottom:12px;width:calc(100vw - 24px)}.card{gap:12px;padding:12px}img{width:72px;height:72px}.username{font-size:19px}.total{font-size:23px}}
+</style>
+</head>
+<body>
+<div id="wrap"><div id="card" class="card"><img id="avatar" alt=""><div class="content"><div class="eyebrow">ROBLOX AVATAR CHECK</div><div id="username" class="username">Esperando participantes…</div><div id="total" class="total">—</div><div id="desc" class="desc">Escribe tu usuario de Roblox en el chat</div><span id="tag" class="tag">EN ESPERA</span></div></div></div>
+<script>
+const $=id=>document.getElementById(id);
+let lastKey="";
+function paint(r){if(!r)return;const key=(r.username||"")+"|"+(r.submitted_at||"")+"|"+(r.result||"");if(key===lastKey)return;lastKey=key;const card=$("card");card.className="card "+String(r.result||"").toLowerCase();$("username").textContent=r.username||"Usuario";$("avatar").src=r.avatar_thumbnail_url||"";const total=(r.valuation_complete?"":"≥ ")+String(r.known_total_robux??0)+" R$";$("total").textContent=r.result==="ERROR"?"NO SE PUDO REVISAR":total;let desc="";if(r.result==="PASS")desc="El valor actual supera el límite de "+(r.threshold_robux??100)+" R$.";else if(r.result==="FAIL")desc="Valor completo: no supera "+(r.threshold_robux??100)+" R$.";else if(r.result==="INDETERMINATE")desc=(r.unknown_price_count??0)+" artículo(s) sin precio actual; no se puede confirmar.";else desc=r.error||"Consulta no disponible.";if(r.tiktok_user)desc+=" · "+r.tiktok_user;$("desc").textContent=desc;$("tag").textContent=({PASS:"SUPERA EL LÍMITE",FAIL:"NO SUPERA",INDETERMINATE:"NO VERIFICABLE",ERROR:"ERROR"})[r.result]||"REVISANDO";requestAnimationFrame(()=>card.classList.add("visible"))}
+async function refresh(){try{const s=await fetch("/api/state",{cache:"no-store"}).then(r=>r.json());if(s.checking_username){const key="checking:"+s.checking_username;if(key!==lastKey){lastKey=key;$("username").textContent=s.checking_username;$("avatar").src="";$("total").textContent="REVISANDO…";$("desc").textContent="Consultando el avatar y el catálogo de Roblox.";$("tag").textContent="REVISANDO";const card=$("card");card.className="card visible"}}else if(s.results.length){paint(s.results[0])}}catch(e){}}
+refresh();setInterval(refresh,900);
+</script>
+</body>
+</html>

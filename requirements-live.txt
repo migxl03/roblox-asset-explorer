@@ -1,0 +1,5 @@
+# Lightweight runtime dependencies for the TikTok LIVE avatar checker.
+requests>=2.31,<3
+fastapi>=0.115,<1
+uvicorn>=0.34,<1
+TikTokLive==7.0.1
