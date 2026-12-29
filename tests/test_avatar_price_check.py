@@ -58,7 +58,7 @@ class AvatarPriceTests(unittest.TestCase):
         resolve.return_value = {"id": 123, "name": "Player"}
         avatar.return_value = {"assets": [{"id": 30, "name": "Offsale Hat"}]}
         catalog.return_value = {
-            30: {"id": 30, "name": "Offsale Hat", "priceStatus": "OffSale"}
+            30: {"id": 30, "name": "Offsale Hat", "price": 0, "priceStatus": "OffSale"}
         }
 
         result = checker.evaluate_avatar("Player", threshold=100)
