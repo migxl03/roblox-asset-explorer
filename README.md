@@ -123,3 +123,23 @@ On pushes to `main`, the validation workflow downloads the real XML model `10451
 - Asset signature detection distinguishes binary RBXM from XML and recognizes UTF-8 BOM-prefixed RBXMX files.
 - WebP image dependencies are identified and passed through the model texture pipeline when they are explicitly referenced. Classic clothing images are normalized to PNG for broader Blender compatibility.
 - Mesh conversion rejects invalid or non-finite vertices, invalid UV arrays, and face indices outside the vertex array before exporting.
+
+
+## Roblox avatar value checker (TikTok LIVE foundation)
+
+The separate `avatar_price_check.py` module checks the current equipped avatar for a public Roblox username and estimates its **current catalog listing value**:
+
+1. Resolve the Roblox username to a user ID.
+2. Read the current avatar definition from Avatar API v4.
+3. Query Catalog API item details for every equipped asset, in batches.
+4. Add current catalog prices; for resellable Limited items, prefer the returned `lowestPrice`.
+5. Compare the known subtotal with a configurable threshold (default: strictly greater than 100 Robux).
+
+Run locally:
+
+```bash
+python -m pip install requests
+python avatar_price_check.py Builderman --threshold 100
+```
+
+The result is `PASS`, `FAIL`, or `INDETERMINATE`. Off-sale items and items with no available current price are **not** treated as free; they are reported as unknown. If the known subtotal already exceeds the threshold, the result is still a definite pass even when other items are unknown. This is a current catalog-value estimate, not a record of what the user originally paid, and it does not yet connect to TikTok chat or render an on-stream overlay.
