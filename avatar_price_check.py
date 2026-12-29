@@ -12,7 +12,6 @@ import json
 import sys
 import time
 from typing import Any
-from urllib.parse import quote
 
 import requests
 
@@ -188,12 +187,19 @@ def _current_price(detail: dict[str, Any]) -> tuple[int | None, str]:
         return 0, "free"
 
     lowest_price = detail.get("lowestPrice")
-    if isinstance(lowest_price, (int, float)) and lowest_price >= 0:
+    if isinstance(lowest_price, (int, float)) and lowest_price > 0:
         return int(lowest_price), "lowestPrice"
 
+    # Off-sale/no-reseller items do not have a current buy price. Some API
+    # responses still include price=0 for these, which must not be read as free.
+    if price_status in {"offsale", "no resellers"}:
+        return None, price_status
+
     price = detail.get("price")
-    if isinstance(price, (int, float)) and price >= 0:
+    if isinstance(price, (int, float)) and price > 0:
         return int(price), "price"
+    if isinstance(price, (int, float)) and price == 0 and price_status == "free":
+        return 0, "free"
 
     return None, price_status or "price unavailable"
 
