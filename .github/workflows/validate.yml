@@ -78,6 +78,15 @@ jobs:
           print(f"Bundle {bundle}: validated all {result['part_count']} aligned R15 body parts -> {combined}")
           PY
           done
+      - name: Publicar los dos avatares R15 para Blender
+        uses: actions/upload-artifact@v4
+        with:
+          name: ROBLOX-AVATARES-R15-238-239
+          path: |
+            integration/bundle-238/downloads/
+            integration/bundle-239/downloads/
+          if-no-files-found: error
+          retention-days: 14
   model-integration:
     needs: validate
     if: github.event_name == 'push'
