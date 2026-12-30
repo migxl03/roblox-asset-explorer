@@ -15,9 +15,10 @@ La descarga también conserva una casilla para buscar la biblioteca visual prede
 
 1. Abre **Actions → Descargar recursos de Roblox → Run workflow**.
 2. Pega los IDs de recursos en **IDs de recursos**. Puedes separarlos con comas, espacios o saltos de línea.
-3. Si vas a descargar paquetes de avatares, pega sus IDs en **IDs de paquetes** (uno por línea).
-4. Para caras de catálogo, deja o modifica **IDs de caras**. Se guardan como PNG de referencia, no como cabezas 3D.
-5. Deja el formato en **Automático** para que el programa detecte el tipo de recurso. Usa **Modelo** cuando quieras forzar la ruta de modelos.
+3. Si tienes un enlace compartido de un artículo o paquete de avatar, pégalo en **Enlaces compartidos de Roblox** (uno por línea). Debe tener `type=AvatarItemDetails`; el flujo resolverá el ID automáticamente.
+4. Si vas a descargar paquetes de avatares por ID, pega sus IDs en **IDs de paquetes** (uno por línea).
+5. Para caras de catálogo, deja o modifica **IDs de caras**. Se guardan como PNG de referencia, no como cabezas 3D.
+6. Deja el formato en **Automático** para que el programa detecte el tipo de recurso. Usa **Modelo** cuando quieras forzar la ruta de modelos.
 6. Ejecuta el flujo y descarga el único ZIP final: `ROBLOX-ASSETS-BLENDER-READY.zip`.
 
 Los recursos que fallen no deben confundirse con archivos válidos: revisa los informes por ID incluidos en el ZIP.
