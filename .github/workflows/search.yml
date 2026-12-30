@@ -10,7 +10,7 @@ on:
       categoria:
         description: "Tipo de recurso"
         required: true
-        default: "Model"
+        default: "Modelo"
         type: choice
         options:
           - Modelo
@@ -28,15 +28,15 @@ jobs:
   buscar:
     runs-on: ubuntu-latest
     steps:
-      - name: Descargar el repositorio
+      - name: Obtener el código
         uses: actions/checkout@v4
-      - name: Preparar Python
+      - name: Configurar Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Instalar dependencias
+      - name: Instalar componentes necesarios
         run: python -m pip install -r requirements.txt
-      - name: Buscar en Creator Store
+      - name: Buscar en la tienda de creadores
         env:
           ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
           CONSULTA: ${{ inputs.consulta }}
@@ -48,7 +48,7 @@ jobs:
             --query "$CONSULTA" \
             --category "$CATEGORIA" \
             --limit "$CANTIDAD"
-      - name: Guardar resultados
+      - name: Guardar los resultados
         uses: actions/upload-artifact@v4
         with:
           name: resultados-busqueda
