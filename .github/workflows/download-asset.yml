@@ -48,7 +48,7 @@ jobs:
           IDS_PAQUETES: ${{ inputs.ids_paquetes }}
           FORMATO: ${{ inputs.formato }}
         run: |
-          set -uo pipefail
+          set -euo pipefail
           mkdir -p downloads
           VERSION_ARGS=()
           if [ -n "$IDS_PAQUETES" ]; then
@@ -67,6 +67,7 @@ jobs:
               fi
             done <<< "$IDS_PAQUETES"
           fi
+          if [ "$FORMATO" = "modelo" ]; then FORMATO="model"; fi
           if [ -n "${IDS_RECURSOS//[[:space:],;]/}" ]; then
             python download_batch.py --ids "$IDS_RECURSOS" --asset-kind "$FORMATO"
           fi
