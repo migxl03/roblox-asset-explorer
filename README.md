@@ -9,13 +9,16 @@ En la pestaña **Actions** solo necesitas estos dos procesos:
 1. **Descargar recursos de Roblox**: descarga recursos por ID y paquetes de avatares.
 2. **Buscar recursos de Roblox**: busca modelos y MeshParts en Creator Store.
 
+La descarga también conserva una casilla para buscar la biblioteca visual predefinida y un campo independiente para obtener vistas previas PNG de caras.
+
 ### Descargar recursos
 
 1. Abre **Actions → Descargar recursos de Roblox → Run workflow**.
 2. Pega los IDs de recursos en **IDs de recursos**. Puedes separarlos con comas, espacios o saltos de línea.
 3. Si vas a descargar paquetes de avatares, pega sus IDs en **IDs de paquetes** (uno por línea).
-4. Deja el formato en **Automático** para que el programa detecte el tipo de recurso. Usa **Modelo** cuando quieras forzar la ruta de modelos.
-5. Ejecuta el flujo y descarga el único ZIP final: `ROBLOX-ASSETS-BLENDER-READY.zip`.
+4. Para caras de catálogo, deja o modifica **IDs de caras**. Se guardan como PNG de referencia, no como cabezas 3D.
+5. Deja el formato en **Automático** para que el programa detecte el tipo de recurso. Usa **Modelo** cuando quieras forzar la ruta de modelos.
+6. Ejecuta el flujo y descarga el único ZIP final: `ROBLOX-ASSETS-BLENDER-READY.zip`.
 
 Los recursos que fallen no deben confundirse con archivos válidos: revisa los informes por ID incluidos en el ZIP.
 
