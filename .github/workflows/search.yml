@@ -13,8 +13,8 @@ on:
         default: "Model"
         type: choice
         options:
-          - Model
-          - MeshPart
+          - Modelo
+          - "Pieza de malla"
       cantidad:
         description: "Cantidad de resultados (1 a 100)"
         required: true
@@ -43,6 +43,7 @@ jobs:
           CATEGORIA: ${{ inputs.categoria }}
           CANTIDAD: ${{ inputs.cantidad }}
         run: |
+          if [ "$CATEGORIA" = "Modelo" ]; then CATEGORIA="Model"; else CATEGORIA="MeshPart"; fi
           python search.py \
             --query "$CONSULTA" \
             --category "$CATEGORIA" \
