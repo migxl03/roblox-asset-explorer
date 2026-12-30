@@ -26,6 +26,35 @@ class FakeResponse:
         return self._payload
 
 
+class RobloxShareLinkResolutionTests(unittest.TestCase):
+    def test_resolves_avatar_item_share_link_to_catalog_asset(self):
+        class PageResponse:
+            ok = True
+            status_code = 200
+            text = ""
+            url = "https://www.roblox.com/catalog/123456789/test-item"
+
+        url = "https://www.roblox.com/share?code=0e75a18ab9a6b848ad2f123fe21fdc75&type=AvatarItemDetails"
+        with patch.object(download_asset.requests, "get", return_value=PageResponse()):
+            self.assertEqual(download_asset.resolve_share_url(url), "123456789")
+
+    def test_resolves_avatar_item_share_link_to_bundle(self):
+        class PageResponse:
+            ok = True
+            status_code = 200
+            text = ""
+            url = "https://www.roblox.com/bundles/987654321/test-bundle"
+
+        url = "https://www.roblox.com/share?code=0e75a18ab9a6b848ad2f123fe21fdc75&type=AvatarItemDetails"
+        with patch.object(download_asset.requests, "get", return_value=PageResponse()):
+            self.assertEqual(download_asset.resolve_share_url(url), "987654321")
+
+    def test_rejects_non_marketplace_share_type(self):
+        url = "https://www.roblox.com/share?code=0e75a18ab9a6b848ad2f123fe21fdc75&type=ExperienceDetails"
+        with self.assertRaisesRegex(RuntimeError, "AvatarItemDetails"):
+            download_asset.resolve_share_url(url)
+
+
 class CatalogAssetKindInferenceTests(unittest.TestCase):
     def test_classic_shirt_type_routes_to_2d_clothing(self):
         self.assertEqual(
