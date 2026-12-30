@@ -1,149 +1,90 @@
-name: Download Roblox Asset
+name: Descargar recursos de Roblox
 
 on:
   workflow_dispatch:
     inputs:
-      search_all:
-        description: "Search and download one top catalog match for each of the 29 visual descriptions"
-        required: true
-        default: false
-        type: boolean
-      asset_ids:
-        description: "Mixed Marketplace/Creator Store asset or bundle IDs; auto-detected before download"
+      ids_recursos:
+        description: "IDs de recursos separados por comas, espacios o saltos de línea"
         required: false
         default: "144076358,144076436,3670737444,398635081,382537702,4047884939,16630147,2956239660,376524487,376526888,376548738,63690008"
         type: string
-      face_ids:
-        description: "Face/bundle IDs to download as 2D PNG previews (not 3D heads)"
-        required: false
-        default: "948,949,946,962,968,299652"
-        type: string
-      asset_id:
-        description: "Roblox asset ID (leave blank when using a share URL)"
+      ids_paquetes:
+        description: "IDs de paquetes de avatares (opcional, uno por línea)"
         required: false
         default: ""
         type: string
-      bundle_id:
-        description: "One Roblox bundle ID (optional)"
-        required: false
-        default: ""
-        type: string
-      bundle_ids:
-        description: "Optional bundle IDs, one per line (leave blank unless downloading bundles)"
-        required: false
-        default: ""
-        type: string
-      share_url:
-        description: "Roblox Marketplace asset or bundle URL (optional)"
-        required: false
-        default: ""
-        type: string
-      version:
-        description: "Optional asset version number (leave blank for latest)"
-        required: false
-        type: string
-      asset_kind:
-        description: "Asset format to prepare"
+      formato:
+        description: "Cómo preparar los recursos"
         required: true
         default: "auto"
         type: choice
         options:
           - auto
-          - model
-          - classic-shirt
-          - classic-tshirt
-          - classic-pants
+          - modelo
 
 permissions:
   contents: read
 
 jobs:
-  download:
+  descargar:
     runs-on: ubuntu-latest
     steps:
-      - name: Check out repository
+      - name: Descargar el repositorio
         uses: actions/checkout@v4
-      - name: Set up Python
+      - name: Preparar Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install dependencies
+      - name: Instalar dependencias
         run: python -m pip install -r requirements.txt
-      - name: Validate downloader scripts
+      - name: Comprobar el código
         run: |
           python -m compileall -q .
           python -m unittest discover -s tests -v
-      - name: Search and download all 29 visual descriptions
-        if: inputs.search_all
+      - name: Descargar recursos
         env:
           ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
-        run: python search_download_batch.py
-      - name: Download explicit IDs or one asset/bundle
-        if: ${{ !inputs.search_all }}
-        env:
-          ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
-          ASSET_IDS: ${{ inputs.asset_ids }}
-          ASSET_ID: ${{ inputs.asset_id }}
-          SHARE_URL: ${{ inputs.share_url }}
-          ASSET_KIND: ${{ inputs.asset_kind }}
-          ASSET_VERSION: ${{ inputs.version }}
-          BUNDLE_ID: ${{ inputs.bundle_id }}
-          BUNDLE_IDS: ${{ inputs.bundle_ids }}
+          IDS_RECURSOS: ${{ inputs.ids_recursos }}
+          IDS_PAQUETES: ${{ inputs.ids_paquetes }}
+          FORMATO: ${{ inputs.formato }}
         run: |
           set -uo pipefail
+          mkdir -p downloads
           VERSION_ARGS=()
-          if [ -n "$ASSET_VERSION" ]; then VERSION_ARGS+=(--version "$ASSET_VERSION"); fi
-          if [ -n "$BUNDLE_IDS" ]; then
-            mkdir -p downloads .bundle-work
-            success=0; failed=0
+          if [ -n "$IDS_PAQUETES" ]; then
             while IFS= read -r raw_id || [ -n "$raw_id" ]; do
               id="$(printf '%s' "$raw_id" | tr -d '[:space:]')"
               [ -z "$id" ] && continue
-              if ! [[ "$id" =~ ^[0-9]+$ ]]; then echo "Invalid bundle ID: $id"; failed=$((failed+1)); continue; fi
-              work=".bundle-work/$id"; rm -rf "$work"; mkdir -p "$work"
+              if ! [[ "$id" =~ ^[0-9]+$ ]]; then echo "ID de paquete no válido: $id"; continue; fi
+              work=".bundle-work/$id"
+              rm -rf "$work"; mkdir -p "$work"
               cp download_bundle.py download_asset.py convert_roblox_mesh.py requirements.txt "$work/"
-              if (cd "$work" && python download_bundle.py --bundle-id "$id" "${VERSION_ARGS[@]}"); then
-                mkdir -p "downloads/bundle-$id"
-                cp -a "$work/downloads/." "downloads/bundle-$id/"
-                success=$((success+1))
+              if (cd "$work" && python download_bundle.py --bundle-id "$id"); then
+                mkdir -p "downloads/paquete-$id"
+                cp -a "$work/downloads/." "downloads/paquete-$id/"
               else
-                echo "Bundle $id failed"; failed=$((failed+1))
+                echo "No se pudo descargar el paquete $id"
               fi
-            done <<< "$BUNDLE_IDS"
-            printf '{"successful":%s,"failed":%s}\n' "$success" "$failed" > downloads/bundle-batch-summary.json
-            if [ "$success" -eq 0 ]; then exit 1; fi
-          elif [ -n "$BUNDLE_ID" ]; then
-            python download_bundle.py --bundle-id "$BUNDLE_ID" "${VERSION_ARGS[@]}"
-          elif [[ "$SHARE_URL" =~ /bundles/([0-9]+) ]]; then
-            python download_bundle.py --bundle-id "${BASH_REMATCH[1]}" "${VERSION_ARGS[@]}"
-          elif [ -n "$ASSET_ID" ]; then
-            python download_asset.py --asset-id "$ASSET_ID" --asset-kind "$ASSET_KIND" "${VERSION_ARGS[@]}"
-          elif [ -n "$SHARE_URL" ]; then
-            python download_asset.py --share-url "$SHARE_URL" --asset-kind "$ASSET_KIND" "${VERSION_ARGS[@]}"
-          elif [ -n "${ASSET_IDS//[[:space:],;]/}" ]; then
-            python download_batch.py --ids "$ASSET_IDS" --asset-kind "$ASSET_KIND" "${VERSION_ARGS[@]}"
-          else
-            echo "Provide IDs, a bundle ID, or a Marketplace URL."; exit 2
+            done <<< "$IDS_PAQUETES"
           fi
-      - name: Download face and bundle previews as PNG
-        if: ${{ !inputs.search_all && inputs.face_ids != '' }}
-        env:
-          FACE_IDS: ${{ inputs.face_ids }}
-        run: python download_face_thumbnails.py --ids "$FACE_IDS" --out-dir downloads/face-thumbnails
-      - name: Package Blender-ready files
+          if [ -n "${IDS_RECURSOS//[[:space:],;]/}" ]; then
+            python download_batch.py --ids "$IDS_RECURSOS" --asset-kind "$FORMATO"
+          fi
+          if [ ! -d downloads ]; then echo "No se generaron descargas"; exit 1; fi
+      - name: Preparar paquete para Blender
         if: always()
         run: |
           if [ -d downloads ]; then
             python package_blender_ready.py --root downloads --output downloads/ROBLOX-ASSETS-BLENDER-READY.zip
           else
-            echo "No downloaded files are available to package."
+            echo "No hay archivos para preparar."
             exit 1
           fi
-      - name: Upload the single Blender-ready ZIP
+      - name: Publicar el paquete final
         if: always() && hashFiles('downloads/ROBLOX-ASSETS-BLENDER-READY.zip') != ''
         uses: actions/upload-artifact@v4
         with:
-          name: ROBLOX-ASSETS-BLENDER-READY-${{ github.run_number }}
+          name: RECURSOS-ROBLOX-BLENDER-${{ github.run_number }}
           path: downloads/ROBLOX-ASSETS-BLENDER-READY.zip
           if-no-files-found: error
           retention-days: 14
