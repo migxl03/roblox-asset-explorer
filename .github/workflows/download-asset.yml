@@ -1,4 +1,4 @@
-name: Descargar recursos de Roblox
+name: Obtener los recursos de Roblox
 
 on:
   workflow_dispatch:
@@ -29,15 +29,15 @@ jobs:
   descargar:
     runs-on: ubuntu-latest
     steps:
-      - name: Descargar el repositorio
+      - name: Obtener el código
         uses: actions/checkout@v4
-      - name: Preparar Python
+      - name: Configurar Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Instalar dependencias
+      - name: Instalar componentes necesarios
         run: python -m pip install -r requirements.txt
-      - name: Comprobar el código
+      - name: Revisar el código
         run: |
           python -m compileall -q .
           python -m unittest discover -s tests -v
@@ -49,6 +49,10 @@ jobs:
           FORMATO: ${{ inputs.formato }}
         run: |
           set -euo pipefail
+          if [ -z "${IDS_RECURSOS//[[:space:],;]/}" ] && [ -z "${IDS_PAQUETES//[[:space:],;]/}" ]; then
+            echo "Introduce al menos un ID de recurso o de paquete."
+            exit 2
+          fi
           mkdir -p downloads
           VERSION_ARGS=()
           if [ -n "$IDS_PAQUETES" ]; then
@@ -71,8 +75,8 @@ jobs:
           if [ -n "${IDS_RECURSOS//[[:space:],;]/}" ]; then
             python download_batch.py --ids "$IDS_RECURSOS" --asset-kind "$FORMATO"
           fi
-          if [ ! -d downloads ]; then echo "No se generaron descargas"; exit 1; fi
-      - name: Preparar paquete para Blender
+          if ! find downloads -type f -print -quit | grep -q .; then echo "No se descargó ningún archivo."; exit 1; fi
+      - name: Crear el paquete para Blender
         if: always()
         run: |
           if [ -d downloads ]; then
@@ -81,7 +85,7 @@ jobs:
             echo "No hay archivos para preparar."
             exit 1
           fi
-      - name: Publicar el paquete final
+      - name: Entregar el paquete final
         if: always() && hashFiles('downloads/ROBLOX-ASSETS-BLENDER-READY.zip') != ''
         uses: actions/upload-artifact@v4
         with:
