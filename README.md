@@ -1,125 +1,74 @@
 # Roblox Asset Explorer
 
-Search the official Roblox Creator Store from GitHub Actions using your Roblox Open Cloud API key.
+Herramienta para buscar y descargar recursos de Roblox y prepararlos para Blender mediante GitHub Actions.
 
-## Setup
+## Uso rápido
 
-1. In Roblox Creator Dashboard, create an API key with **Creator Store Product → Read** (`creator-store-product:read`) for Marketplace/Creator Store metadata.
-2. Add the **Asset Delivery** permission/scope **`legacy-asset:manage`** to the same key. This is required to obtain downloadable asset locations through the authenticated Asset Delivery API; Creator Store Product Read alone does not grant file-download access.
-3. In this GitHub repository, open **Settings → Secrets and variables → Actions**.
-4. Create a repository secret named `ROBLOX_API_KEY` and paste the key there. Never commit the key or put it in source code.
-5. Open the **Actions** tab and select **Search Roblox Creator Store**.
-6. Press **Run workflow**, enter a search phrase (for example `messy hair`), choose a category, and run it.
-7. When it finishes, open the run and download the `creator-store-results` artifact.
+En la pestaña **Actions** solo necesitas estos dos procesos:
 
-**Important:** searching and reading an item's metadata are separate from downloading its original bytes. The downloader now identifies Avatar Marketplace assets, bundles, and Creator Store assets before selecting a route. A private, removed, moderated, or otherwise inaccessible asset is reported as unavailable; the tool does not bypass Roblox permissions. When Asset Delivery returns an authorization/permission error, check that the key has `legacy-asset:manage` and that Roblox grants that key access to the asset.
+1. **Descargar recursos de Roblox**: descarga recursos por ID y paquetes de avatares.
+2. **Buscar recursos de Roblox**: busca modelos y MeshParts en Creator Store.
 
-## What it does
+### Descargar recursos
 
-- Calls Roblox's documented `POST /toolbox-service/v2/assets:search` endpoint.
-- Saves the complete JSON response as an Actions artifact.
-- Keeps the API key in the Actions secret and does not print it.
+1. Abre **Actions → Descargar recursos de Roblox → Run workflow**.
+2. Pega los IDs de recursos en **IDs de recursos**. Puedes separarlos con comas, espacios o saltos de línea.
+3. Si vas a descargar paquetes de avatares, pega sus IDs en **IDs de paquetes** (uno por línea).
+4. Deja el formato en **Automático** para que el programa detecte el tipo de recurso. Usa **Modelo** cuando quieras forzar la ruta de modelos.
+5. Ejecuta el flujo y descarga el único ZIP final: `ROBLOX-ASSETS-BLENDER-READY.zip`.
 
-## Run locally
+Los recursos que fallen no deben confundirse con archivos válidos: revisa los informes por ID incluidos en el ZIP.
+
+### Buscar recursos
+
+1. Abre **Actions → Buscar recursos de Roblox → Run workflow**.
+2. Escribe el nombre o descripción en **Consulta**.
+3. Selecciona **Modelo** o **MeshPart** y la cantidad de resultados.
+4. Ejecuta y descarga el artefacto **resultados-busqueda**.
+
+## Configuración inicial
+
+1. Crea una clave en Roblox Creator Dashboard con permiso **Creator Store Product → Read** (`creator-store-product:read`).
+2. Para descargas que usan Asset Delivery, añade también el permiso `legacy-asset:manage`.
+3. En GitHub abre **Settings → Secrets and variables → Actions**.
+4. Crea el secreto `ROBLOX_API_KEY` y pega ahí tu clave.
+
+**Nunca pongas la clave en el código ni la compartas.** La búsqueda y la descarga de archivos son operaciones distintas; tener permiso para consultar metadatos no garantiza que Roblox permita descargar el archivo original.
+
+## Qué prepara para Blender
+
+- **Cabello y mallas compatibles:** exportación a GLB y, cuando corresponde, OBJ + MTL + textura.
+- **Modelos Roblox:** conversión de geometría compatible y descarga de dependencias de malla y textura.
+- **Ropa clásica:** conserva las imágenes de plantilla para aplicarlas a un cuerpo con UV compatible.
+- **Caras de catálogo:** las vistas previas PNG son imágenes de referencia; no son cabezas 3D ni texturas UV listas para aplicar.
+- **Paquetes de avatar:** intenta ensamblar las 15 piezas R15 cuando Roblox proporciona todas las piezas y dependencias necesarias.
+
+El ZIP final contiene las carpetas por tipo de recurso, un manifiesto y un archivo LEEME con información de importación.
+
+## Límites importantes
+
+- No todos los recursos de Roblox son públicos o descargables. Los recursos privados, retirados o restringidos se informan como no disponibles; no se eluden permisos.
+- Los GLB estáticos no conservan automáticamente scripts, físicas, restricciones, pesos de rig ni animaciones.
+- Los datos de skinning y FACS de cabezas dinámicas no se transfieren actualmente a animaciones GLB.
+- Las conversiones dependen de que Roblox entregue la malla y sus texturas. No se inventan geometrías ni texturas faltantes.
+- La validación comprueba archivos y geometría; no significa que Blender se haya abierto manualmente para cada recurso.
+
+## Ejecución local
+
+Instala dependencias con `python -m pip install -r requirements.txt`. Después configura `ROBLOX_API_KEY` como variable de entorno.
+
+Búsqueda:
 
 ```bash
-python -m pip install -r requirements.txt
-export ROBLOX_API_KEY="your-key"
 python search.py --query "messy hair" --category Model --limit 30
 ```
 
-The search API returns asset metadata and result references. It does not guarantee that every asset can be downloaded or that source textures are available; asset access and reuse remain subject to Roblox permissions and the creator's settings.
+Descarga por lote:
 
-API reference: https://create.roblox.com/docs/cloud/reference/features/creator-store
-
-
-## Classic Roblox clothing support
-
-The download workflow also supports classic 2D clothing:
-
-- `classic-shirt`: classic shirt texture for torso and arms.
-- `classic-tshirt`: classic T-shirt image overlay.
-- `classic-pants`: classic pants texture.
-- `auto`: detect whether Roblox delivered an image or another asset.
-
-Choose the format in **Actions → Download Roblox Asset → Run workflow**. The workflow accepts either an asset ID or a Roblox Marketplace share URL; the shirt link supplied for this task is prefilled. Choose `classic-shirt` and leave the asset ID blank. For classic clothing, the artifact includes the untouched original downloads plus a clearly named `classic-clothing-<asset-id>.png/jpg` texture and a JSON report. Import the image into Blender as a material texture on a compatible avatar/body mesh with the matching UV layout; classic clothing itself does not contain a standalone 3D mesh.
-
-
-## Bundle and Blender export support
-
-The **Download Roblox Asset** workflow accepts an individual asset ID, a bundle ID, or a Marketplace URL. For avatar bundles it calls the public Catalog API `GET /v1/bundles/{bundleId}/details`, downloads each returned entry whose type is `Asset`, and follows asset references for mesh and texture dependencies.
-
-The downloader preserves original payloads and identifies common Blender formats (`.blend`, `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl`, `.ply`, `.dae`, `.abc`, `.usd`, `.usda`, `.usdc`). Recognized native files are copied unchanged into `downloads/blender-ready/`. Static Roblox FileMesh v4.00/v4.01 and Draco-compressed v7.00 meshes with a discovered image dependency are converted to textured `.glb` and `.obj + .mtl + .png`.
-
-Important limits: this is not a universal Roblox rig/animation converter. v7 skinning/FACS data is detected but exported geometry is static; v4 skinned meshes, automatic full avatar rig assembly, unsupported bundle entry types, and missing/permission-restricted dependencies are reported rather than fabricated. A GLB reader validation is not the same as opening the file in the Blender application.
-
-
-### Roblox mesh compatibility
-
-- FileMesh v4.00/v4.01: static geometry and texture export to GLB and OBJ/MTL/PNG.
-- FileMesh v7.00: chunked COREMESH v2 decoded with DracoPy; geometry, UVs and normals are exported with the associated texture.
-- v7 SKINNING and FACS chunks are detected and reported, but their bone weights, skeleton and facial animation data are not yet transferred into the exported GLB. These outputs are static meshes, not animated/rigged avatars.
-- The converter reopens each GLB with trimesh and checks geometry counts and embedded texture dimensions. This is file-level validation, not a claim that Blender itself was launched.
-
-The v7 decoder uses the DracoPy package (MIT-compatible dependency); install it through `requirements.txt`.
-
-
-## Download several Roblox assets in one run
-
-Open **Actions → Download Roblox Asset → Run workflow**. Leave **Search all** off and paste IDs into **asset_ids**, separated by commas, spaces, semicolons, or new lines, for example:
-
-```text
-123456789, 987654321, 456789123
+```bash
+python download_batch.py --ids "123456789,987654321" --asset-kind auto
 ```
 
-The batch downloader removes duplicates, validates each ID, downloads each item independently into `downloads/<asset-id>/`, and writes `downloads/batch-summary.json` plus a per-item `download.log`. A failed item does not prevent the remaining IDs from being attempted. Up to 50 unique IDs are accepted per run. Leave bundle fields blank for ordinary asset IDs; bundle IDs are a separate optional input.
+## Referencia
 
-The selected **Asset format** applies to every ID. Use `auto` for normal mixed inputs; Asset Explorer queries catalog metadata and routes Marketplace Assets, Marketplace Bundles, Creator Store assets, classic clothing images, and face decals separately. Hair assets continue through the 3D mesh converter. The workflow uploads the results as one ZIP artifact.
-
-Each ID gets an `asset-<id>-report.json` even when its first download request fails. The batch summary includes detected item type, asset type, status, conversion status, error category, and a concise error message. This prevents a failed API response from disappearing into an unhelpful single-line log.
-
-
-## One-click Blender package
-
-After a mixed batch download, Asset Explorer creates one file: `ROBLOX-ASSETS-BLENDER-READY.zip`. This is the only artifact to download for the prepared results.
-
-The ZIP separates the actual asset types:
-- `Hair/`: real static hair meshes as GLB, with the texture embedded when Roblox supplies it.
-- `Clothing/`: classic clothing PNG textures/templates. These are 2D images, not standalone 3D clothes; apply them to an avatar/body with a compatible UV layout.
-- `Faces/`: 2D Roblox catalog/bundle preview thumbnails as PNG. They are visual reference images, **not** 3D heads and **not** automatically usable UV face decals.
-- `Models/` and `Heads/`: only appear for workflows that intentionally download those 3D asset types. The mixed face-preview workflow does not convert the six face IDs into 3D heads.
-- `manifest.json` and `LEEME.txt`: file inventory, validation, and import instructions. Unavailable items are listed by ID; no replacement mesh or image is fabricated.
-
-For this mixed batch, the 18 IDs are run in separate lanes: six hair accessories through the 3D converter, six shirts through the PNG clothing path, and six face/bundle IDs through Roblox's public Thumbnails API. The thumbnail downloader polls pending thumbnails, tries the asset-thumbnail endpoint when no bundle thumbnail is ready, and records any IDs Roblox does not expose. It does not require Asset Delivery permission for public preview images.
-
-To use hair in Blender, unzip the package, open Blender, choose **File → Import → glTF 2.0**, and select a file in `Hair/`. Use the clothing PNGs as templates for compatible avatar UVs. Use face preview PNGs as visual references; they need a real face texture/UV mapping step before they can be applied to a 3D head.
-
-The GLB validation reopens files with trimesh and checks geometry and embedded texture data. This is file-level validation, not a claim that Blender itself launched for every item. Static exports do not preserve Roblox scripts, runtime behavior, constraints, rig weights, or facial animation data unless a specific converter path documents otherwise.
-
-## Static Roblox model conversion
-
-The model converter accepts text RBXMX and binary RBXM files. Binary RBXM is identified by its full magic header (it must not be treated as XML merely because the signature begins with `<roblox`). The downloader scans decompressed binary Content properties for `MeshId` and `TextureID` references, downloads those dependencies, and passes the dependency folder to the model converter.
-
-Supported static geometry includes BasePart blocks, balls, cylinders, wedges, SpecialMesh primitives, and FileMesh-backed MeshParts/SpecialMeshes when their original FileMesh dependencies can be resolved. Unsupported CSG/Union and Truss geometry is listed in the conversion report instead of being silently replaced by a cube. Model reports contain the geometry count, dependencies used, skipped invisible parts, unsupported geometry, and GLB reopening validation. A partial model is marked `3d-model-partial`.
-
-Binary and XML model exports are static: scripts, runtime behavior, physics, constraints, rig weights, skeletons, and animation are not transferred. The converter does not invent missing meshes or textures. GLB reopening checks file structure and geometry with trimesh; it is not a Blender application launch test.
-
-### More resilient downloads and batches
-
-- Asset downloads retry network errors, HTTP 429 and transient 5xx responses with bounded backoff and `Retry-After` support.
-- Bundle metadata downloads use the same bounded retry policy for transient Roblox service errors.
-- Multi-ID runs keep each item's original files and per-item log. The batch report distinguishes `success`, `partial`, `failed`, and `invalid`; generated paths are rebased to the final `downloads/<asset-id>/` artifact folders.
-- In the workflow, explicitly entered bundle IDs, asset IDs, and share URLs take priority over the prefilled batch IDs. This means you can use a bundle without first clearing the default ID list.
-- The test workflows compile all Python modules and run the full unit test suite. Push validation also includes smoke integration for Man/Woman R15 bundles and the XML/binary model examples `104517099` and `5057028564`.
-
-
-### Blender smoke validation
-
-On pushes to `main`, the validation workflow downloads the real XML model `104517099` and binary model `5057028564`, verifies their GLB geometry with trimesh, then imports both files into Blender in background mode using `validate_blender_glb.py`. The Blender smoke test checks that Blender creates mesh objects with non-empty polygons and finite vertex coordinates. This integration test covers those two fixtures; other user-supplied assets still receive the converter's file-level validation unless separately run through Blender.
-
-
-### Additional input handling
-
-- Asset signature detection distinguishes binary RBXM from XML and recognizes UTF-8 BOM-prefixed RBXMX files.
-- WebP image dependencies are identified and passed through the model texture pipeline when they are explicitly referenced. Classic clothing images are normalized to PNG for broader Blender compatibility.
-- Mesh conversion rejects invalid or non-finite vertices, invalid UV arrays, and face indices outside the vertex array before exporting.
+API oficial: https://create.roblox.com/docs/cloud/reference/features/creator-store
