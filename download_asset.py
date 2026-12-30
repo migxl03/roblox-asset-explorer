@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import requests
 from PIL import Image
@@ -343,50 +343,69 @@ def extract_referenced_asset_ids(model_path: Path, model_bytes: bytes) -> tuple[
 
 
 def resolve_share_url(share_url: str) -> str:
-    parsed = urlparse(share_url)
-    if parsed.scheme != "https" or parsed.hostname not in ("www.roblox.com", "roblox.com") or parsed.path not in ("/share", "/share-links"):
-        raise RuntimeError("Share URL must be a Roblox Marketplace link.")
-    # Roblox's documented website equivalent for app share links is /share-links,
-    # not /share. Preserve type and code while trying that canonical route first.
+    """Resolve a Roblox AvatarItemDetails share URL to its asset or bundle ID."""
+    parsed = urlparse(share_url.strip())
+    if (
+        parsed.scheme != "https"
+        or parsed.hostname not in ("www.roblox.com", "roblox.com")
+        or parsed.path not in ("/share", "/share-links")
+    ):
+        raise RuntimeError("Pega un enlace compartido de Roblox del tipo /share?code=...&type=AvatarItemDetails.")
+
+    query = parse_qs(parsed.query)
+    code = (query.get("code") or [""])[0]
+    link_type = (query.get("type") or [""])[0]
+    if not re.fullmatch(r"[a-fA-F0-9]{16,64}", code):
+        raise RuntimeError("El enlace no contiene un código de compartir válido.")
+    if link_type != "AvatarItemDetails":
+        raise RuntimeError("Este campo acepta enlaces de artículos o paquetes de avatar (type=AvatarItemDetails).")
+
+    # Roblox's website share route may redirect to the canonical item page.
     canonical = parsed._replace(path="/share-links").geturl()
     candidates_to_fetch = [canonical]
     if canonical != share_url:
-        candidates_to_fetch.append(share_url)
+        candidates_to_fetch.append(share_url.strip())
+
     errors = []
+    headers = {
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml",
+        "Referer": "https://www.roblox.com/",
+    }
     for candidate_url in candidates_to_fetch:
         response = requests.get(
             candidate_url,
-            headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36", "Accept": "text/html,application/xhtml+xml"},
+            headers=headers,
             allow_redirects=True,
             timeout=45,
         )
         if not response.ok:
-            errors.append(f"HTTP {response.status_code} from {urlparse(candidate_url).path}")
+            errors.append(f"HTTP {response.status_code} desde {urlparse(candidate_url).path}")
             continue
-        page_text = response.text
-        candidate_strings = [response.url]
-        candidate_strings.extend(re.findall(r'https?://www\.roblox\.com/(?:catalog|bundles)/[0-9]+[^"\s<>]*', page_text, flags=re.I))
-        candidate_strings.extend(re.findall(r'/(?:catalog|bundles)/[0-9]+[^"\s<>]*', page_text, flags=re.I))
+
+        page_text = response.text or ""
+        candidate_strings = [getattr(response, "url", ""), page_text]
         for candidate in candidate_strings:
             match = re.search(r"/catalog/([0-9]+)(?:/|$|[?#])", candidate, flags=re.I)
             if match:
                 return match.group(1)
-            if re.search(r"/bundles/[0-9]+", candidate, flags=re.I):
-                raise RuntimeError("The shared link points to a bundle, not an individual classic shirt asset.")
-        # The item details payload may be embedded in the page's hydration JSON.
+            match = re.search(r"/bundles/([0-9]+)(?:/|$|[?#])", candidate, flags=re.I)
+            if match:
+                return match.group(1)
+
+        # Hydration payloads can contain the resolved marketplace item ID.
         patterns = (
-            r'"(?:assetId|itemId|targetId|id)"\s*:\s*"?([0-9]{5,})"?',
-            r'"itemType"\s*:\s*"Asset"[^{}]{0,300}"(?:itemId|assetId|id)"\s*:\s*"?([0-9]{5,})"?',
-            r'"(?:itemId|assetId)"\s*:\s*"?([0-9]{5,})"?',
-            r'(?:itemId|assetId)[=:]\s*"?([0-9]{5,})"?',
+            r'"itemType"\\s*:\\s*"Asset"[^{}]{0,500}"(?:itemId|assetId|targetId)"\\s*:\\s*"?([0-9]{5,})"?',
+            r'"(?:assetId|itemId|targetId)"\\s*:\\s*"?([0-9]{5,})"?',
+            r'"itemType"\\s*:\\s*"Bundle"[^{}]{0,500}"(?:itemId|bundleId|targetId)"\\s*:\\s*"?([0-9]{5,})"?',
         )
         for pattern in patterns:
             match = re.search(pattern, page_text, flags=re.I)
             if match:
                 return match.group(1)
-    detail = "; ".join(errors) if errors else "Roblox did not expose item details in the page response."
-    raise RuntimeError(f"Could not resolve Roblox Marketplace share link. {detail}")
 
+    detail = "; ".join(errors) if errors else "Roblox no mostró el destino del enlace en la respuesta de la página."
+    raise RuntimeError(f"No se pudo resolver el enlace compartido de Roblox. {detail}")
 
 def detect_extension(data: bytes, content_type: str) -> str:
     """Identify Roblox payloads from signatures first, then conservative text/type hints."""
