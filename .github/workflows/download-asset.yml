@@ -8,6 +8,11 @@ on:
         required: true
         default: false
         type: boolean
+      enlaces_compartidos:
+        description: "Enlaces compartidos de Roblox (AvatarItemDetails), uno por línea"
+        required: false
+        default: ""
+        type: string
       ids_recursos:
         description: "IDs de recursos separados por comas, espacios o saltos de línea"
         required: false
@@ -91,6 +96,46 @@ jobs:
           if [ "$FORMATO" = "modelo" ]; then FORMATO="model"; fi
           if [ -n "${IDS_RECURSOS//[[:space:],;]/}" ]; then
             python download_batch.py --ids "$IDS_RECURSOS" --asset-kind "$FORMATO"
+          fi
+      - name: Descargar artículos desde enlaces compartidos de Roblox
+        if: ${{ !inputs.buscar_catalogo && inputs.enlaces_compartidos != '' }}
+        env:
+          ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
+          ENLACES_COMPARTIDOS: ${{ inputs.enlaces_compartidos }}
+        run: |
+          set -euo pipefail
+          mkdir -p downloads
+          index=0
+          failures=0
+          while IFS= read -r share_url || [ -n "$share_url" ]; do
+            share_url="$(printf '%s' "$share_url" | tr -d '\r' | xargs)"
+            [ -z "$share_url" ] && continue
+            index=$((index + 1))
+            work=".share-work/$index"
+            rm -rf "$work"
+            mkdir -p "$work"
+            cp download_asset.py download_bundle.py convert_roblox_mesh.py "$work/"
+            echo "Procesando enlace compartido #$index"
+            if (cd "$work" && python download_asset.py --share-url "$share_url"); then
+              if [ -d "$work/downloads" ] && find "$work/downloads" -type f -print -quit | grep -q .; then
+                mkdir -p "downloads/enlace-$index"
+                cp -a "$work/downloads/." "downloads/enlace-$index/"
+              else
+                echo "El enlace #$index no produjo archivos descargables."
+                failures=$((failures + 1))
+              fi
+            else
+              echo "Falló la descarga del enlace #$index."
+              failures=$((failures + 1))
+            fi
+          done <<< "$ENLACES_COMPARTIDOS"
+          if [ "$index" -eq 0 ]; then
+            echo "No se proporcionó ningún enlace compartido válido."
+            exit 2
+          fi
+          if [ "$failures" -gt 0 ]; then
+            echo "$failures de $index enlaces no se pudieron descargar."
+            exit 1
           fi
       - name: Descargar vistas previas de caras
         if: ${{ !inputs.buscar_catalogo && inputs.ids_caras != '' }}
