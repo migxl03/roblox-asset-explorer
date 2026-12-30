@@ -92,12 +92,18 @@ jobs:
           if [ -n "${IDS_RECURSOS//[[:space:],;]/}" ]; then
             python download_batch.py --ids "$IDS_RECURSOS" --asset-kind "$FORMATO"
           fi
-          if ! find downloads -type f -print -quit | grep -q .; then echo "No se descargó ningún archivo."; exit 1; fi
       - name: Descargar vistas previas de caras
         if: ${{ !inputs.buscar_catalogo && inputs.ids_caras != '' }}
         env:
           IDS_CARAS: ${{ inputs.ids_caras }}
         run: python download_face_thumbnails.py --ids "$IDS_CARAS" --out-dir downloads/face-thumbnails
+      - name: Comprobar que haya archivos descargados
+        if: always()
+        run: |
+          if ! find downloads -type f ! -name "ROBLOX-ASSETS-BLENDER-READY.zip" -print -quit | grep -q .; then
+            echo "No se descargó ningún archivo."
+            exit 1
+          fi
       - name: Crear el paquete para Blender
         if: always()
         run: |
