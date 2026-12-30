@@ -395,9 +395,9 @@ def resolve_share_url(share_url: str) -> str:
 
         # Hydration payloads can contain the resolved marketplace item ID.
         patterns = (
-            r'"itemType"\\s*:\\s*"Asset"[^{}]{0,500}"(?:itemId|assetId|targetId)"\\s*:\\s*"?([0-9]{5,})"?',
-            r'"(?:assetId|itemId|targetId)"\\s*:\\s*"?([0-9]{5,})"?',
-            r'"itemType"\\s*:\\s*"Bundle"[^{}]{0,500}"(?:itemId|bundleId|targetId)"\\s*:\\s*"?([0-9]{5,})"?',
+            r'"itemType"\s*:\s*"Asset"[^{}]{0,500}"(?:itemId|assetId|targetId)"\s*:\s*"?([0-9]{5,})"?',
+            r'"(?:assetId|itemId|targetId)"\s*:\s*"?([0-9]{5,})"?',
+            r'"itemType"\s*:\s*"Bundle"[^{}]{0,500}"(?:itemId|bundleId|targetId)"\s*:\s*"?([0-9]{5,})"?',
         )
         for pattern in patterns:
             match = re.search(pattern, page_text, flags=re.I)
