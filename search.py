@@ -58,7 +58,7 @@ def main() -> int:
         print("Falta la variable ROBLOX_API_KEY. Añádela como secreto de GitHub Actions.", file=sys.stderr)
         return 2
     if not 1 <= args.limit <= 100:
-        parser.error("--limit must be between 1 and 100")
+        parser.error("--limit debe estar entre 1 y 100")
 
     payload = {
         "searchCategoryType": args.category,
