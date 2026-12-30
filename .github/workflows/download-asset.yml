@@ -3,10 +3,20 @@ name: Obtener los recursos de Roblox
 on:
   workflow_dispatch:
     inputs:
+      buscar_catalogo:
+        description: "Buscar y descargar los recursos de la biblioteca visual predefinida"
+        required: true
+        default: false
+        type: boolean
       ids_recursos:
         description: "IDs de recursos separados por comas, espacios o saltos de línea"
         required: false
         default: "144076358,144076436,3670737444,398635081,382537702,4047884939,16630147,2956239660,376524487,376526888,376548738,63690008"
+        type: string
+      ids_caras:
+        description: "IDs de caras para guardar sus vistas previas PNG (opcional, uno por línea)"
+        required: false
+        default: "948,949,946,962,968,299652"
         type: string
       ids_paquetes:
         description: "IDs de paquetes de avatares (opcional, uno por línea)"
@@ -46,10 +56,11 @@ jobs:
           ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
           IDS_RECURSOS: ${{ inputs.ids_recursos }}
           IDS_PAQUETES: ${{ inputs.ids_paquetes }}
+          IDS_CARAS: ${{ inputs.ids_caras }}
           FORMATO: ${{ inputs.formato }}
         run: |
           set -euo pipefail
-          if [ -z "${IDS_RECURSOS//[[:space:],;]/}" ] && [ -z "${IDS_PAQUETES//[[:space:],;]/}" ]; then
+          if [ -z "${IDS_RECURSOS//[[:space:],;]/}" ] && [ -z "${IDS_PAQUETES//[[:space:],;]/}" ] && [ -z "${IDS_CARAS//[[:space:],;]/}" ]; then
             echo "Introduce al menos un ID de recurso o de paquete."
             exit 2
           fi
@@ -76,6 +87,11 @@ jobs:
             python download_batch.py --ids "$IDS_RECURSOS" --asset-kind "$FORMATO"
           fi
           if ! find downloads -type f -print -quit | grep -q .; then echo "No se descargó ningún archivo."; exit 1; fi
+      - name: Descargar vistas previas de caras
+        if: ${{ !inputs.buscar_catalogo && inputs.ids_caras != '' }}
+        env:
+          IDS_CARAS: ${{ inputs.ids_caras }}
+        run: python download_face_thumbnails.py --ids "$IDS_CARAS" --out-dir downloads/face-thumbnails
       - name: Crear el paquete para Blender
         if: always()
         run: |
