@@ -15,7 +15,7 @@ La descarga también conserva una casilla para buscar la biblioteca visual prede
 
 1. Abre **Actions → Descargar recursos de Roblox → Run workflow**.
 2. Pega los IDs de recursos en **IDs de recursos**. Puedes separarlos con comas, espacios o saltos de línea.
-3. Si tienes un enlace compartido de un artículo o paquete de avatar, pégalo en **Enlaces compartidos de Roblox** (uno por línea). Debe tener `type=AvatarItemDetails`; el flujo resolverá el ID automáticamente.
+3. Si tienes un enlace compartido de un artículo o paquete de avatar, pégalo en **Enlaces compartidos de Roblox** (uno por línea). Debe tener `type=AvatarItemDetails`; el flujo consulta la API de enlaces compartidos de Roblox y obtiene el ID y el tipo del artículo. Para este paso necesitas configurar el secreto `ROBLOX_COOKIE`.
 4. Si vas a descargar paquetes de avatares por ID, pega sus IDs en **IDs de paquetes** (uno por línea).
 5. Para caras de catálogo, deja o modifica **IDs de caras**. Se guardan como PNG de referencia, no como cabezas 3D.
 6. Deja el formato en **Automático** para que el programa detecte el tipo de recurso. Usa **Modelo** cuando quieras forzar la ruta de modelos.
@@ -36,8 +36,9 @@ Los recursos que fallen no deben confundirse con archivos válidos: revisa los i
 2. Para descargas que usan Asset Delivery, añade también el permiso `legacy-asset:manage`.
 3. En GitHub abre **Settings → Secrets and variables → Actions**.
 4. Crea el secreto `ROBLOX_API_KEY` y pega ahí tu clave.
+5. Para resolver enlaces compartidos `AvatarItemDetails`, crea también el secreto `ROBLOX_COOKIE` con el valor de la cookie de sesión `.ROBLOSECURITY` de una cuenta Roblox iniciada.
 
-**Nunca pongas la clave en el código ni la compartas.** La búsqueda y la descarga de archivos son operaciones distintas; tener permiso para consultar metadatos no garantiza que Roblox permita descargar el archivo original.
+**No compartas la cookie `.ROBLOSECURITY` en el chat, en capturas ni dentro del código.** Es una credencial de acceso a tu cuenta; guárdala únicamente como secreto privado de GitHub. La clave `ROBLOX_API_KEY` no sustituye esa sesión. Si la sesión caduca o Roblox la invalida, actualiza `ROBLOX_COOKIE`.
 
 ## Qué prepara para Blender
 
