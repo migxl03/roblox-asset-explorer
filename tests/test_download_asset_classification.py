@@ -27,32 +27,76 @@ class FakeResponse:
 
 
 class RobloxShareLinkResolutionTests(unittest.TestCase):
-    def test_resolves_avatar_item_share_link_to_catalog_asset(self):
-        class PageResponse:
-            ok = True
-            status_code = 200
-            text = ""
-            url = "https://www.roblox.com/catalog/123456789/test-item"
+    SHARE_URL = (
+        "https://www.roblox.com/share?"
+        "code=0e75a18ab9a6b848ad2f123fe21fdc75&type=AvatarItemDetails"
+    )
+    ENDPOINT = "https://apis.roblox.com/sharelinks/v1/resolve-link"
 
-        url = "https://www.roblox.com/share?code=0e75a18ab9a6b848ad2f123fe21fdc75&type=AvatarItemDetails"
-        with patch.object(download_asset.requests, "get", return_value=PageResponse()):
-            self.assertEqual(download_asset.resolve_share_url(url), "123456789")
+    def test_requires_authenticated_roblox_cookie(self):
+        with patch.object(download_asset.requests, "post") as request:
+            with self.assertRaisesRegex(RuntimeError, "ROBLOX_COOKIE"):
+                download_asset.resolve_share_url(self.SHARE_URL, cookie="")
+        request.assert_not_called()
+
+    def test_resolves_avatar_item_share_link_to_asset_with_csrf_handshake(self):
+        csrf = FakeResponse(
+            403,
+            {"errors": [{"message": "Token Validation Failed"}]},
+            headers={"x-csrf-token": "csrf-token"},
+        )
+        resolved = FakeResponse(200, {
+            "avatarItemDetailsData": {
+                "itemId": "123456789",
+                "itemType": "Asset",
+                "status": "Valid",
+            }
+        })
+        with patch.object(download_asset.requests, "post", side_effect=[csrf, resolved]) as request:
+            self.assertEqual(
+                download_asset.resolve_share_url(self.SHARE_URL, cookie="session-cookie"),
+                "123456789",
+            )
+
+        self.assertEqual(request.call_count, 2)
+        self.assertEqual(request.call_args_list[0].args[0], self.ENDPOINT)
+        self.assertEqual(
+            request.call_args_list[0].kwargs["json"],
+            {"linkId": "0e75a18ab9a6b848ad2f123fe21fdc75", "linkType": "AvatarItemDetails"},
+        )
+        self.assertEqual(
+            request.call_args_list[1].kwargs["headers"]["x-csrf-token"],
+            "csrf-token",
+        )
+        self.assertEqual(
+            request.call_args_list[1].kwargs["headers"]["Cookie"],
+            ".ROBLOSECURITY=session-cookie",
+        )
 
     def test_resolves_avatar_item_share_link_to_bundle(self):
-        class PageResponse:
-            ok = True
-            status_code = 200
-            text = ""
-            url = "https://www.roblox.com/bundles/987654321/test-bundle"
+        resolved = FakeResponse(200, {
+            "avatarItemDetailsData": {
+                "itemId": "987654321",
+                "itemType": "Bundle",
+                "status": "Valid",
+            }
+        })
+        with patch.object(download_asset.requests, "post", return_value=resolved):
+            self.assertEqual(
+                download_asset.resolve_share_url(self.SHARE_URL, cookie=".ROBLOSECURITY=session-cookie"),
+                "987654321",
+            )
 
-        url = "https://www.roblox.com/share?code=0e75a18ab9a6b848ad2f123fe21fdc75&type=AvatarItemDetails"
-        with patch.object(download_asset.requests, "get", return_value=PageResponse()):
-            self.assertEqual(download_asset.resolve_share_url(url), "987654321")
+    def test_reports_expired_or_invalid_session(self):
+        unauthorized = FakeResponse(401, {"errors": [{"message": "Authentication required"}]})
+        with patch.object(download_asset.requests, "post", return_value=unauthorized):
+            with self.assertRaisesRegex(RuntimeError, "HTTP 401"):
+                download_asset.resolve_share_url(self.SHARE_URL, cookie="expired-cookie")
 
     def test_rejects_non_marketplace_share_type(self):
         url = "https://www.roblox.com/share?code=0e75a18ab9a6b848ad2f123fe21fdc75&type=ExperienceDetails"
         with self.assertRaisesRegex(RuntimeError, "AvatarItemDetails"):
-            download_asset.resolve_share_url(url)
+            download_asset.resolve_share_url(url, cookie="session-cookie")
 
 
 class CatalogAssetKindInferenceTests(unittest.TestCase):
