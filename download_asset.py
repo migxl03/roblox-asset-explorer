@@ -342,8 +342,8 @@ def extract_referenced_asset_ids(model_path: Path, model_bytes: bytes) -> tuple[
 
 
 
-def resolve_share_url(share_url: str) -> str:
-    """Resolve a Roblox AvatarItemDetails share URL to its asset or bundle ID."""
+def resolve_share_url(share_url: str, cookie: str | None = None) -> str:
+    """Resolve a Roblox AvatarItemDetails share URL through Roblox's authenticated API."""
     parsed = urlparse(share_url.strip())
     if (
         parsed.scheme != "https"
@@ -360,52 +360,72 @@ def resolve_share_url(share_url: str) -> str:
     if link_type != "AvatarItemDetails":
         raise RuntimeError("Este campo acepta enlaces de artículos o paquetes de avatar (type=AvatarItemDetails).")
 
-    # Roblox's website share route may redirect to the canonical item page.
-    canonical = parsed._replace(path="/share-links").geturl()
-    candidates_to_fetch = [canonical]
-    if canonical != share_url:
-        candidates_to_fetch.append(share_url.strip())
+    # Roblox's share-link resolver is an authenticated website API. The Open Cloud
+    # API key is not a substitute for the .ROBLOSECURITY session cookie.
+    session_cookie = (cookie or os.environ.get("ROBLOX_COOKIE", "")).strip()
+    if not session_cookie:
+        raise RuntimeError(
+            "Roblox exige una sesión iniciada para resolver enlaces AvatarItemDetails. "
+            "Añade el secreto ROBLOX_COOKIE en GitHub Settings > Secrets and variables > Actions."
+        )
+    if session_cookie.startswith(".ROBLOSECURITY="):
+        cookie_header = session_cookie
+    else:
+        cookie_header = f".ROBLOSECURITY={session_cookie}"
 
-    errors = []
+    endpoint = "https://apis.roblox.com/sharelinks/v1/resolve-link"
     headers = {
+        "Cookie": cookie_header,
         "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36",
-        "Accept": "text/html,application/xhtml+xml",
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+        "Origin": "https://www.roblox.com",
         "Referer": "https://www.roblox.com/",
     }
-    for candidate_url in candidates_to_fetch:
-        response = requests.get(
-            candidate_url,
-            headers=headers,
-            allow_redirects=True,
-            timeout=45,
+    payload = {"linkId": code, "linkType": "AvatarItemDetails"}
+
+    # Roblox uses the standard x-csrf-token challenge for authenticated POSTs.
+    response = requests.post(endpoint, json=payload, headers=headers, timeout=45)
+    csrf_token = response.headers.get("x-csrf-token")
+    if response.status_code == 403 and csrf_token:
+        headers["x-csrf-token"] = csrf_token
+        response = requests.post(endpoint, json=payload, headers=headers, timeout=45)
+
+    if response.status_code == 401:
+        raise RuntimeError(
+            "Roblox rechazó la sesión ROBLOX_COOKIE (HTTP 401). Actualiza el secreto con una sesión válida."
         )
-        if not response.ok:
-            errors.append(f"HTTP {response.status_code} desde {urlparse(candidate_url).path}")
-            continue
-
-        page_text = response.text or ""
-        candidate_strings = [getattr(response, "url", ""), page_text]
-        for candidate in candidate_strings:
-            match = re.search(r"/catalog/([0-9]+)(?:/|$|[?#])", candidate, flags=re.I)
-            if match:
-                return match.group(1)
-            match = re.search(r"/bundles/([0-9]+)(?:/|$|[?#])", candidate, flags=re.I)
-            if match:
-                return match.group(1)
-
-        # Hydration payloads can contain the resolved marketplace item ID.
-        patterns = (
-            r'"itemType"\s*:\s*"Asset"[^{}]{0,500}"(?:itemId|assetId|targetId)"\s*:\s*"?([0-9]{5,})"?',
-            r'"(?:assetId|itemId|targetId)"\s*:\s*"?([0-9]{5,})"?',
-            r'"itemType"\s*:\s*"Bundle"[^{}]{0,500}"(?:itemId|bundleId|targetId)"\s*:\s*"?([0-9]{5,})"?',
+    if response.status_code == 403:
+        raise RuntimeError(
+            "Roblox rechazó la sesión o el token CSRF (HTTP 403). Actualiza ROBLOX_COOKIE y vuelve a ejecutar."
         )
-        for pattern in patterns:
-            match = re.search(pattern, page_text, flags=re.I)
-            if match:
-                return match.group(1)
+    if not response.ok:
+        detail = (response.text or "")[:300].replace("\\n", " ")
+        raise RuntimeError(f"La API de enlaces de Roblox devolvió HTTP {response.status_code}: {detail}")
 
-    detail = "; ".join(errors) if errors else "Roblox no mostró el destino del enlace en la respuesta de la página."
-    raise RuntimeError(f"No se pudo resolver el enlace compartido de Roblox. {detail}")
+    try:
+        result = response.json()
+    except ValueError as exc:
+        raise RuntimeError("Roblox devolvió una respuesta no válida al resolver el enlace compartido.") from exc
+
+    item = result.get("avatarItemDetailsData") if isinstance(result, dict) else None
+    if not isinstance(item, dict):
+        raise RuntimeError(
+            "Roblox no devolvió avatarItemDetailsData. El enlace puede estar eliminado, no ser válido "
+            "o no estar disponible para esta sesión."
+        )
+    if item.get("status") != "Valid":
+        raise RuntimeError(f"Roblox indicó que el enlace no es válido (estado: {item.get('status')!r}).")
+
+    item_id = str(item.get("itemId") or "")
+    item_type = str(item.get("itemType") or "")
+    if not item_id.isdigit():
+        raise RuntimeError("Roblox resolvió el enlace, pero no devolvió un ID numérico de artículo.")
+    if item_type not in ("Asset", "Bundle"):
+        raise RuntimeError(f"El enlace apunta a un tipo de artículo no compatible: {item_type or 'desconocido'}.")
+
+    print(f"Roblox share link resolved: itemType={item_type}, itemId={item_id}.")
+    return item_id
 
 def detect_extension(data: bytes, content_type: str) -> str:
     """Identify Roblox payloads from signatures first, then conservative text/type hints."""
