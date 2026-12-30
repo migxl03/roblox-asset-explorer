@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Search Roblox Creator Store through the official Toolbox Service API."""
+"""Busca recursos de Roblox Creator Store mediante la API oficial."""
 from __future__ import annotations
 
 import argparse
@@ -35,7 +35,7 @@ def post_with_retry(url: str, *, headers: dict, json_payload: dict, timeout: int
                 delay = min(30.0, max(1.0, float(retry_after)))
             except (TypeError, ValueError):
                 delay = min(16.0, 2.0 ** attempt)
-            print(f"Roblox Creator Store HTTP {response.status_code}; retry {attempt + 1}/{retries} in {delay:.0f}s.", file=sys.stderr)
+            print(f"Error HTTP {response.status_code} de Roblox; reintento {attempt + 1}/{retries} en {delay:.0f}s.", file=sys.stderr)
             time.sleep(delay)
             continue
         return response
@@ -43,19 +43,19 @@ def post_with_retry(url: str, *, headers: dict, json_payload: dict, timeout: int
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Search Roblox Creator Store assets.")
-    parser.add_argument("--query", required=True, help="Search terms, e.g. messy hair")
+    parser = argparse.ArgumentParser(description="Busca recursos de Roblox Creator Store.")
+    parser.add_argument("--query", required=True, help="Texto que quieres buscar, por ejemplo: messy hair")
     parser.add_argument("--category", choices=CATEGORIES, default="Model")
-    parser.add_argument("--limit", type=int, default=30, help="Results per page (1-100)")
-    parser.add_argument("--page-token", default=None, help="Optional nextPageToken from a previous result")
-    parser.add_argument("--verified-only", action="store_true", help="Only include verified creators")
+    parser.add_argument("--limit", type=int, default=30, help="Cantidad de resultados por página (1-100)")
+    parser.add_argument("--page-token", default=None, help="Token opcional para continuar una búsqueda anterior")
+    parser.add_argument("--verified-only", action="store_true", help="Incluir únicamente creadores verificados")
     args = parser.parse_args()
 
     if not args.query.strip():
-        parser.error("--query must not be empty or whitespace-only")
+        parser.error("--query no puede estar vacío.")
     key = os.environ.get("ROBLOX_API_KEY")
     if not key:
-        print("Missing ROBLOX_API_KEY environment variable. Add it as a repository Actions secret.", file=sys.stderr)
+        print("Falta la variable ROBLOX_API_KEY. Añádela como secreto de GitHub Actions.", file=sys.stderr)
         return 2
     if not 1 <= args.limit <= 100:
         parser.error("--limit must be between 1 and 100")
@@ -81,14 +81,14 @@ def main() -> int:
         )
         if not response.ok:
             # Do not echo response bodies: they may contain user or credential-adjacent data.
-            print(f"Roblox API error HTTP {response.status_code}.", file=sys.stderr)
+            print(f"Error de la API de Roblox: HTTP {response.status_code}.", file=sys.stderr)
             return 1
         data = response.json()
     except requests.RequestException as exc:
-        print(f"Network error: {type(exc).__name__}: {exc}", file=sys.stderr)
+        print(f"Error de conexión: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
     except ValueError:
-        print("Roblox returned a response that was not valid JSON.", file=sys.stderr)
+        print("Roblox devolvió una respuesta JSON no válida.", file=sys.stderr)
         return 1
 
     output = {
@@ -101,11 +101,11 @@ def main() -> int:
     output_path.write_text(json.dumps(output, ensure_ascii=False, indent=2), encoding="utf-8")
 
     assets = data.get("creatorStoreAssets", []) if isinstance(data, dict) else []
-    print(f"Search completed. Assets in this page: {len(assets)}")
-    print(f"Total results reported by Roblox: {data.get('totalResults', 'unknown') if isinstance(data, dict) else 'unknown'}")
-    print(f"Saved full response to {output_path}")
+    print(f"Búsqueda completada. Recursos en esta página: {len(assets)}")
+    print(f"Total de resultados indicados por Roblox: {data.get('totalResults', 'desconocido') if isinstance(data, dict) else 'desconocido'}")
+    print(f"Resultados guardados en: {output_path}")
     if isinstance(data, dict) and data.get("nextPageToken"):
-        print("More results are available (nextPageToken saved in the JSON response).")
+        print("Hay más resultados disponibles; el token quedó guardado en el archivo JSON.")
     return 0
 
 
