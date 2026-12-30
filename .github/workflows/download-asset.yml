@@ -101,6 +101,7 @@ jobs:
         if: ${{ !inputs.buscar_catalogo && inputs.enlaces_compartidos != '' }}
         env:
           ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
+          ROBLOX_COOKIE: ${{ secrets.ROBLOX_COOKIE }}
           ENLACES_COMPARTIDOS: ${{ inputs.enlaces_compartidos }}
         run: |
           set -euo pipefail
